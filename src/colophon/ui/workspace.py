@@ -11,6 +11,7 @@ action, no dead controls, and a consistent spacing scale.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from pathlib import Path
@@ -369,6 +370,14 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     # The one place that decides what the Details column shows. Reads `selected_ids` live; every
     # site below asks it rather than re-deriving the rule (see core/detail_pane.py).
     detail_pane = DetailPane(selected_ids)
+    # Which of the open book's files are checked in the Files list, for the batch
+    # top/bottom reorder. A sibling of `selected_ids`, held here in the same enclosing
+    # closure so it survives `show_detail`'s rebuild — but unlike `selected_ids` it is
+    # purely transient: it is never persisted and is dropped the moment the detail pane
+    # switches to a different book (see the reset in `show_detail`).
+    file_selection: dict[str, object] = {
+        "book_id": None, "paths": set(), "filter": "", "last_clicked": None,
+    }
     # `scope` is the author/series/all/queue selection; `folder_filter` is an
     # orthogonal, persistent constraint set by browsing a folder. Both the Books
     # list and the navigator (author/series list) respect the folder filter, and
@@ -709,6 +718,13 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         detail_container.clear()
         detail_actions.clear()
         book = controller.get_book(book_id)
+        if file_selection["book_id"] != book_id:
+            # A new book: the file selection (and anything scoped to the old one) is transient
+            # and does not carry over.
+            file_selection["book_id"] = book_id
+            file_selection["paths"] = set()
+            file_selection["filter"] = ""
+            file_selection["last_clicked"] = None
         with detail_container:
             if book is None:
                 _clear_editor_state()
@@ -1059,6 +1075,116 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     ui.separator().classes("q-my-sm")
                     ui.label(f"Files ({len(book.source_files)})").classes("text-subtitle2")
 
+                    all_paths = [sf.path for sf in book.source_files]
+                    # The selection is data, not rendered rows: it may hold files on pages not yet
+                    # shown. Drop any path the book no longer owns (renamed, excluded, deleted) so
+                    # the "N selected" count is the number Send to top/bottom will actually move.
+                    file_selection["paths"] &= set(all_paths)
+
+                    def _file_matches(name: str) -> bool:
+                        # Deliberately dumb: a plain case-insensitive substring match, not a
+                        # disc/track parser. That's what lets it survive a naming scheme
+                        # nobody anticipated — the user just types what to match.
+                        needle = str(file_selection["filter"]).strip().lower()
+                        return not needle or needle in name.lower()
+
+                    def _set_file_filter(text: str) -> None:
+                        file_selection["filter"] = text
+                        show_detail(book.id)
+
+                    def _select_matching() -> None:
+                        file_selection["paths"].update(p for p in all_paths if _file_matches(p.name))
+                        show_detail(book.id)
+
+                    def _clear_file_selection() -> None:
+                        file_selection["paths"] = set()
+                        file_selection["last_clicked"] = None
+                        show_detail(book.id)
+
+                    def _select_label(p: Path) -> str:
+                        # One definition of the checkbox's accessible name, so the keyboard handler
+                        # can find the box again after the rebuild.
+                        return f"Select {p.name}"
+
+                    def _on_file_click(e, p: Path) -> None:
+                        # Plain click: toggle just this row. Shift-click: select the inclusive
+                        # range from the last-clicked row to this one — the contiguous-run
+                        # convenience that "Select matching" (non-contiguous) doesn't cover.
+                        shift = bool(isinstance(e.args, dict) and e.args.get("shiftKey"))
+                        anchor = file_selection["last_clicked"]
+                        if shift and anchor in all_paths and p in all_paths:
+                            i, j = all_paths.index(anchor), all_paths.index(p)
+                            lo, hi = min(i, j), max(i, j)
+                            file_selection["paths"].update(all_paths[lo:hi + 1])
+                        elif p in file_selection["paths"]:
+                            file_selection["paths"].discard(p)
+                        else:
+                            file_selection["paths"].add(p)
+                        file_selection["last_clicked"] = p
+                        show_detail(book.id)
+
+                    def _on_file_key(e, p: Path) -> None:
+                        # Space/Enter on the checkbox. Quasar toggles its own box on the key without
+                        # a click event, so the selection (which a click drives) never heard it: the
+                        # box showed ticked while nothing was selected. Route the key through the same
+                        # toggle (Shift+Space extends a range like Shift-click), then put focus back
+                        # on this row's box, since the rebuild drops it and a keyboard user would be
+                        # thrown to the top of the page after every toggle.
+                        key = e.args.get("key") if isinstance(e.args, dict) else None
+                        if key not in (" ", "Enter", "Spacebar"):
+                            return
+                        _on_file_click(e, p)
+                        # The rebuilt row arrives over the websocket, so wait (up to ~2s) for the NEW
+                        # box: the old one keeps the same label until the rebuild lands. Through the
+                        # page client: this handler's own checkbox was just deleted by the rebuild.
+                        page_client.run_javascript(
+                            f"(function(label){{const old=document.activeElement;let n=0;(function f(){{"
+                            f"const el=document.querySelector('[aria-label=\"'+CSS.escape(label)+'\"]');"
+                            f"if(el&&el!==old&&el.isConnected){{el.focus();}}"
+                            f"else if(n++<40){{setTimeout(f,50);}}"
+                            f"}})();}})({json.dumps(_select_label(p))})"
+                        )
+
+                    def _send_files_to_edge(edge: str) -> None:
+                        paths = [p for p in all_paths if p in file_selection["paths"]]
+                        controller.move_files_to_edge(book, paths, edge)
+                        file_selection["paths"] = set()
+                        file_selection["last_clicked"] = None
+                        ui.notify(f"Sent {len(paths)} file(s) to the {edge}")
+                        show_detail(book.id)
+
+                    with ui.row().classes("items-center w-full no-wrap q-gutter-xs q-mt-xs"):
+                        filter_input(
+                            _set_file_filter, placeholder="Filter files",
+                            value=str(file_selection["filter"]), aria_label="Filter files",
+                        ).classes("col")
+                        ui.button(
+                            "Select matching", icon="playlist_add_check",
+                            on_click=_select_matching,
+                        ).props("flat dense no-caps").tooltip(
+                            "Add every file matching the filter to the selection"
+                        ).set_enabled(bool(str(file_selection["filter"]).strip()))
+
+                    if file_selection["paths"]:
+                        with ui.row().classes(
+                            "colophon-actionbar w-full no-wrap items-center q-gutter-sm"
+                        ):
+                            ui.label(f"{len(file_selection['paths'])} selected").classes(
+                                "text-caption colophon-muted"
+                            )
+                            ui.space()
+                            ui.button(
+                                "Send to top", icon="vertical_align_top",
+                                on_click=lambda: _send_files_to_edge("top"),
+                            ).props("flat dense no-caps")
+                            ui.button(
+                                "Send to bottom", icon="vertical_align_bottom",
+                                on_click=lambda: _send_files_to_edge("bottom"),
+                            ).props("flat dense no-caps")
+                            ui.button(icon="close", on_click=_clear_file_selection).props(
+                                'flat dense round aria-label="Clear file selection"'
+                            ).tooltip("Clear file selection")
+
                     players = []  # one audio container per row; only one preview plays at a time
                     files = book.source_files
                     if _files_view["book_id"] != book.id:
@@ -1066,14 +1192,70 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                             book_id=book.id, shown=_FILES_PAGE, siblings_shown=_FILES_PAGE,
                             chapters_shown=_FILES_PAGE)
 
+                    # An empty filter matches everything (so "Select matching" can act as a
+                    # select-all), but the match HIGHLIGHT must not: marking every row when
+                    # nothing is typed is pure noise, and it puts terracotta on the whole list
+                    # rather than the <=10% the design system allows.
+                    highlighting = bool(str(file_selection["filter"]).strip())
+
                     def _move(p: Path, idx: int, delta: int) -> None:
                         controller.move_file(book, p, delta)
                         # A file moved past the last shown row would vanish from view; keep it.
                         _files_view["shown"] = max(_files_view["shown"], idx + delta + 1)
                         show_detail(book.id)
 
+                    def _delete_file(p: Path) -> None:
+                        from colophon.ui.dialogs import confirm_delete_dialog
+                        last = len(book.source_files) == 1
+
+                        async def _run() -> None:
+                            result = await asyncio.to_thread(controller.delete_file, book, p)
+                            if result.errors:
+                                ui.notify("; ".join(result.errors), type="warning")
+                            else:
+                                ui.notify("Deleted from disk")
+                            if result.book_removed:
+                                _clear_selection()
+                            else:
+                                show_detail(book.id)
+
+                        confirm_delete_dialog([p], book_removed=last, on_confirm=_run)
+
+                    def _file_menu(p: Path) -> None:
+                        # Rename, exclude and delete sit behind one overflow menu. Six
+                        # always-visible icons per row is the cramped-admin-panel shape PRODUCT.md
+                        # names as an anti-reference (the icons out-weigh the filename, the one
+                        # thing the row exists to show), and it kept two destructive actions one
+                        # stray click from the safe ones.
+                        ui.menu_item(
+                            "Move or rename…",
+                            lambda: move_rename_dialog(
+                                controller, book, p, show_detail=show_detail,
+                                clear_selection=_clear_selection))
+                        ui.separator()
+                        ui.menu_item(
+                            "Exclude from this book",
+                            lambda: (controller.exclude_file(book, p), ui.notify("Excluded"),
+                                     show_detail(book.id)))
+                        ui.menu_item("Delete from disk…", lambda: _delete_file(p))
+
                     def _file_row(idx: int, sf) -> None:
-                        with ui.item().classes("colophon-file-row"):
+                        row_classes = ["colophon-file-row"]
+                        if highlighting and _file_matches(sf.path.name):
+                            row_classes.append("colophon-file-match")
+                        if sf.path in file_selection["paths"]:
+                            row_classes.append("colophon-file-selected")
+                        with ui.item().classes(" ".join(row_classes)):
+                            with ui.item_section().props("side"):
+                                ui.checkbox(value=sf.path in file_selection["paths"]).props(
+                                    f'dense aria-label="{_select_label(sf.path)}"'
+                                ).on(
+                                    "click", lambda e, p=sf.path: _on_file_click(e, p),
+                                    args=["shiftKey"],
+                                ).on(
+                                    "keyup", lambda e, p=sf.path: _on_file_key(e, p),
+                                    args=["key", "shiftKey"],
+                                )
                             with ui.item_section():
                                 ui.item_label(sf.path.name)
                                 quality = format_file_quality(sf)
@@ -1100,31 +1282,31 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                                                 f'src="/audio/{bid}/{i}"></audio>'
                                             )
 
+                            # Play and the two nudges stay inline: they are the frequent, safe,
+                            # per-row actions. The rest live in the overflow menu.
                             with ui.item_section().props("side"):
                                 with ui.row().classes("q-gutter-xs no-wrap"):
                                     ui.button(icon="play_arrow", on_click=_toggle_player).props('flat dense round aria-label="Play the start of this file"').tooltip("Play the start of this file")
                                     ui.button(icon="arrow_upward", on_click=lambda p=sf.path, i=idx: _move(p, i, -1)).props('flat dense round aria-label="Move file up"').tooltip("Move file up").set_enabled(idx > 0)
                                     ui.button(icon="arrow_downward", on_click=lambda p=sf.path, i=idx: _move(p, i, 1)).props('flat dense round aria-label="Move file down"').tooltip("Move file down").set_enabled(idx < len(files) - 1)
-                                    ui.button(icon="edit", on_click=lambda p=sf.path: move_rename_dialog(controller, book, p, show_detail=show_detail, clear_selection=_clear_selection)).props('flat dense round aria-label="Move or rename file"').tooltip("Move or rename this file")
-                                    ui.button(icon="remove_circle_outline", on_click=lambda p=sf.path: (controller.exclude_file(book, p), ui.notify("Excluded"), show_detail(book.id))).props('flat dense round color=negative aria-label="Exclude file"').tooltip("Exclude this file from the book")
-                                    def _delete_file(p=sf.path, b=book) -> None:
-                                        from colophon.ui.dialogs import confirm_delete_dialog
-                                        last = len(b.source_files) == 1
+                                    # The menu's contents are built on first open, as the
+                                    # navigator's kebab does: built eagerly, four menu elements
+                                    # per row pushed a 1,188-file book's page back up by a third.
+                                    with ui.button(icon="more_vert").props(
+                                        'flat dense round aria-label="More actions for this file"'
+                                    ):
+                                        file_menu = ui.menu()
+                                        built = {"done": False}
 
-                                        async def _run() -> None:
-                                            result = await asyncio.to_thread(controller.delete_file, b, p)
-                                            if result.errors:
-                                                ui.notify("; ".join(result.errors), type="warning")
-                                            else:
-                                                ui.notify("Deleted from disk")
-                                            if result.book_removed:
-                                                _clear_selection()
-                                            else:
-                                                show_detail(b.id)
+                                        def _populate(_=None, m=file_menu, p=sf.path,
+                                                      built=built) -> None:
+                                            if built["done"]:
+                                                return
+                                            built["done"] = True
+                                            with m:
+                                                _file_menu(p)
 
-                                        confirm_delete_dialog([p], book_removed=last, on_confirm=_run)
-
-                                    ui.button(icon="delete_forever", on_click=_delete_file).props('flat dense round color=negative aria-label="Delete this file from disk"').tooltip("Delete this file from disk (permanent)")
+                                        file_menu.on("before-show", _populate)
 
                     def _paged_list(count: int, row, key: str, noun: str,
                                     props: str = "dense bordered") -> None:
@@ -2929,6 +3111,18 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         "document.addEventListener('keydown', function(e){"
         " if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) e.preventDefault();"
         "}, true);"
+        # NiceGUI's shortcut listener (on document) skips only native input/select/button/textarea.
+        # A Quasar checkbox, switch, radio or menu item is a div with an ARIA role, so Space on a
+        # file's checkbox ALSO fired the page's "select book" shortcut and closed the Details pane.
+        # A control that owns the key stops it on body, before it reaches document. Tab and Escape
+        # still pass (focus moves; Quasar closes menus on Escape), and so do Ctrl/Cmd combos (save).
+        "var owns=['checkbox','switch','radio','menuitem','menuitemcheckbox','menuitemradio',"
+        "'option','tab','slider','spinbutton','listbox','combobox'];"
+        "['keydown','keyup'].forEach(function(t){document.body.addEventListener(t,function(e){"
+        " if (e.ctrlKey || e.metaKey || e.key === 'Tab' || e.key === 'Escape') return;"
+        " var el=document.activeElement; var role=el && el.getAttribute && el.getAttribute('role');"
+        " if (role && owns.indexOf(role) >= 0) e.stopPropagation();"
+        "});});"
         "window.__colophon_dirty = false;"
         "window.addEventListener('beforeunload', function(e){"
         " if (window.__colophon_dirty) { e.preventDefault(); e.returnValue = ''; }"
@@ -3031,7 +3225,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 middle_count = ui.label("").classes("text-caption colophon-muted")
             middle_toolbar = ui.column().classes("w-full gap-1 q-mt-xs")
             ui.separator().classes("q-mt-xs")
-            list_scroll = ui.scroll_area(on_scroll=_on_list_scroll).classes("col colophon-book-scroll")
+            list_scroll = ui.scroll_area(on_scroll=_on_list_scroll).classes("col")
             with list_scroll:
                 list_container = ui.column().classes("w-full gap-0")
         ui.element("div").classes("colophon-resizer").tooltip("Drag to resize")
