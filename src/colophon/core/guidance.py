@@ -6,10 +6,11 @@ remedy operations here."""
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
-from colophon.core.models import FindingCode
+from colophon.core.models import Finding, FindingCode, FindingSeverity
 
 
 class FixAction(StrEnum):
@@ -20,6 +21,8 @@ class FixAction(StrEnum):
     ACKNOWLEDGE = "acknowledge"  # dismiss an advisory finding
     DELETE = "delete"            # permanently delete corrupt files / a missing book
     FIX_EXTENSION = "fix_extension"  # rename mislabeled files to their true extension
+    USE_SUGGESTED = "use_suggested"  # write a conflict finding's folder value into its book field
+    USE_FOLDER_NAME = "use_folder_name"  # classify the finding's author folder by its own name
 
 
 class Guidance(NamedTuple):
@@ -92,6 +95,79 @@ def finding_guidance(code: FindingCode) -> Guidance:
     return _BY_CODE.get(code, _UNCLEAR)
 
 
+# The detail prefix node_classify's author-vs-folder check writes (`author: tag 'X' vs folder 'Y'`).
+# The other two METADATA_CONFLICT producers (title corroboration, album-vs-folder) are about the book.
+# Public: node_classify raises and retracts this finding with the same constant.
+AUTHOR_CONFLICT_PREFIX = "author:"
+_OWN_FOLDER_CODES = frozenset({
+    FindingCode.MIXED_WORKS, FindingCode.MULTI_IN_AUTHOR,
+    FindingCode.MULTI_IN_UNDETERMINED, FindingCode.STRUCTURE_UNCLEAR,
+})
+
+# The detail prefix node_classify's title-corroboration check writes (`metadata title "X" vs
+# folder "Y"`). Public: node_classify's own METADATA_CONFLICT-retraction check shares this constant
+# so the two agree on what "mine" means without duplicating the literal.
+TITLE_CONFLICT_PREFIX = 'metadata title "'
+
+# The detail prefix node_classify's folder-name check writes (`folder name: folder 'X' vs tags 'Y'`):
+# an author folder whose own name shares nothing with the author its books' tags elected for it.
+# Public: node_classify raises/retracts it and the controller syncs it with the same constant.
+FOLDER_NAME_CONFLICT_PREFIX = "folder name:"
+# The folder-name finding's `field`. Not a BookUnit field: its fix reclassifies the author folder, so
+# every book under it follows, rather than writing one book's authors.
+FOLDER_AUTHOR_FIELD = "folder_author"
+# The review queue's phrase for it. Public so the queue can offer the folder's name as a fix on the
+# group without keeping a second copy of the wording.
+FOLDER_NAME_PHRASE = "the folder's name disagrees with its books' tags"
+
+FindingScope = Literal["author_folder", "own_folder", "book"]
+
+
+def finding_scope(finding: Finding) -> FindingScope:
+    """What a finding is about, so the review queue can group it by its probable cause.
+
+    Decided per finding, not per code: METADATA_CONFLICT is raised by several unrelated checks, and
+    only the author and folder-name ones question a folder's claim. Structure findings are about how
+    the book's own folder is laid out, so books clustered in one folder group together. Anything
+    else, including a code added later, is about the book alone.
+    """
+    if finding.code == FindingCode.METADATA_CONFLICT and (finding.detail or "").startswith(
+            (AUTHOR_CONFLICT_PREFIX, FOLDER_NAME_CONFLICT_PREFIX)):
+        return "author_folder"
+    if finding.code in _OWN_FOLDER_CODES:
+        return "own_folder"
+    return "book"
+
+
+# What each finding means to a person scanning the review queue, in plain words. Shared with
+# finding_scope's grouping so the two never describe the same finding two different ways.
+_FINDING_PHRASE: dict[FindingCode, str] = {
+    FindingCode.MIXED_QUALITY: "files differ in audio quality",
+    FindingCode.MISSING_TRACKS: "tracks are missing",
+    FindingCode.EXTENSION_MISMATCH: "a file's extension is wrong",
+    FindingCode.MIXED_WORKS: "several works share one folder",
+    FindingCode.MULTI_IN_AUTHOR: "several books share one folder",
+    FindingCode.MULTI_IN_UNDETERMINED: "several books share one folder",
+    FindingCode.STRUCTURE_UNCLEAR: "the folder layout is unclear",
+    FindingCode.DUP_FORMAT: "the same book in two formats",
+    FindingCode.DUP_EDITION: "two editions of one book",
+}
+
+
+def finding_phrase(finding: Finding) -> str:
+    """The finding's problem in plain words, for the review queue. METADATA_CONFLICT is split by
+    which check raised it, same as `finding_scope`; everything else comes from the per-code table."""
+    if finding.code == FindingCode.METADATA_CONFLICT:
+        if (finding.detail or "").startswith(AUTHOR_CONFLICT_PREFIX):
+            return "tags name a different author"
+        if (finding.detail or "").startswith(TITLE_CONFLICT_PREFIX):
+            return "title disagrees with the folder"
+        if (finding.detail or "").startswith(FOLDER_NAME_CONFLICT_PREFIX):
+            return FOLDER_NAME_PHRASE
+        return "tags disagree with the folder"
+    return _FINDING_PHRASE.get(finding.code, "needs a look")
+
+
 def review_guidance() -> Guidance:
     """Guidance for a weak-identity review reason (identity is only a guess): find a match."""
     return Guidance(
@@ -99,3 +175,61 @@ def review_guidance() -> Guidance:
         "to confirm it.",
         (FixAction.MATCHES,),
     )
+
+
+def folder_name_conflict(folder_name: str, elected: str) -> Finding:
+    """The folder-name conflict: an author folder's own name shares nothing with the author its
+    books' tags elected for it. One builder so the scan check and the legacy upgrade below can't
+    drift apart in wording, and so the acknowledgement key stays stable."""
+    return Finding(
+        code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+        detail=f"{FOLDER_NAME_CONFLICT_PREFIX} folder '{folder_name}' vs tags '{elected}'",
+        field=FOLDER_AUTHOR_FIELD, current=elected, suggested=folder_name, source="tags",
+    )
+
+
+def album_conflict(folder_title: str, album: str) -> Finding:
+    """The album-vs-folder conflict: the file's album tag (which the book used as its title) names a
+    different book than the folder. One builder so the scan check and the legacy upgrade below can't
+    drift apart in wording, and so the acknowledgement key stays stable."""
+    return Finding(
+        code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+        detail=f'folder "{folder_title}" vs title "{album}" (from the album tag)',
+        field="title", current=album, suggested=folder_title, source="album tag",
+    )
+
+
+# Detail shapes Colophon itself wrote before findings carried structure. These are this codebase's
+# own output formats, parsed back exactly, not guesses about user data.
+_LEGACY_ALBUM = re.compile(r'^folder "(?P<folder>.*)" vs tag "(?P<album>.*)"$')
+_TITLE_VS_FOLDER = re.compile(r'^metadata title "(?P<title>.*)" vs folder "(?P<folder>.*)"$')
+_AUTHOR_VS_FOLDER = re.compile(r"^author: tag '(?P<tag>.*)' vs folder '(?P<folder>.*)'$")
+_FOLDER_NAME = re.compile(r"^folder name: folder '(?P<folder>.*)' vs tags '(?P<value>.*)'$")
+# A retired check ("author absent from the folder path") that produced only false positives. Nothing
+# raises or retracts it any more, so a stored copy would sit in the queue forever.
+_RETIRED_AUTHOR_NOT_IN_PATH = re.compile(r'^author ".*" not in the folder path$')
+
+
+def upgrade_legacy_conflict(finding: Finding) -> Finding | None:
+    """Bring a METADATA_CONFLICT stored before findings carried structure up to date: the same
+    finding with its field, disputed value and folder value filled in, or None when it came from a
+    retired check and should be dropped. Anything else (already structured, another code, a title
+    residual that came from filenames rather than the folder) is returned unchanged."""
+    if finding.code != FindingCode.METADATA_CONFLICT or finding.field is not None:
+        return finding
+    detail = finding.detail or ""
+    if _RETIRED_AUTHOR_NOT_IN_PATH.match(detail):
+        return None
+    if m := _LEGACY_ALBUM.match(detail):
+        return album_conflict(m["folder"], m["album"]).model_copy(
+            update={"severity": finding.severity})
+    if m := _TITLE_VS_FOLDER.match(detail):
+        return finding.model_copy(update={"field": "title", "current": m["title"],
+                                          "suggested": m["folder"], "source": "title"})
+    if m := _AUTHOR_VS_FOLDER.match(detail):
+        return finding.model_copy(update={"field": "authors", "current": m["tag"],
+                                          "suggested": m["folder"], "source": "tag"})
+    if m := _FOLDER_NAME.match(detail):
+        return folder_name_conflict(m["folder"], m["value"]).model_copy(
+            update={"severity": finding.severity})
+    return finding

@@ -10,7 +10,6 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar
 
 from colophon.adapters.audio import is_audio_file
 from colophon.adapters.config import PATTERN_HISTORY_CAP, Config, OrganizePattern, save_config
@@ -56,25 +55,29 @@ from colophon.core.graph_resolve import (
     franchise_for,
 )
 from colophon.core.graph_view import grouping_cohort
+from colophon.core.guidance import upgrade_legacy_conflict
 from colophon.core.jobs import Job
 from colophon.core.known_entity import build_known_series
-from colophon.core.library_graph import reconcile
+from colophon.core.library_graph import (
+    GraphValidity,
+    check_file_references,
+    prune_missing,
+    reconcile,
+)
 from colophon.core.models import (
-    SUPPRESSED_FINDINGS,
     BookState,
     BookUnit,
-    ConfidenceSignal,
     EditChange,
     EmbeddedTags,
     Finding,
     FindingCode,
-    FindingSeverity,
     NodeOverride,
     OperationRecord,
     Phase,
     PhaseState,
     Provenance,
     _Base,
+    active_findings,
     new_batch_id,
 )
 from colophon.core.navigator import (
@@ -84,7 +87,13 @@ from colophon.core.navigator import (
     build_library_tree,
     filter_library_tree,
 )
-from colophon.core.node_classify import book_identity_confidence, classify_nodes
+from colophon.core.node_classify import (
+    book_identity_confidence,
+    classify_nodes,
+    restore_author_conflict,
+    retract_author_conflict,
+    sync_derived_conflicts,
+)
 from colophon.core.normalize import (
     FIELD_NORMALIZERS,
     merge_preserve,
@@ -106,6 +115,7 @@ from colophon.core.phases import (
 )
 from colophon.core.progress import step
 from colophon.core.provenance import provenance_label, provenance_tooltip
+from colophon.core.queue import Queue, build_queue, check_matches, nearest_classified
 from colophon.core.quickmatch import (
     IdentifyPlan,
     IdentifySummary,
@@ -121,7 +131,7 @@ from colophon.core.sources import (
     unchecked_edition_fields,
 )
 from colophon.core.title_corroborate import book_title_verdict
-from colophon.core.triage import has_blocking_error
+from colophon.core.triage import blocking_reason, has_blocking_error
 from colophon.services import files as file_ops
 from colophon.services import graph_inspect as graph_inspect_svc
 from colophon.services.catalog import apply_catalog_mapping
@@ -195,7 +205,15 @@ _REPROBE_COMMIT_BATCH = 200  # re-probe persists every N changed books, so progr
 # Author provenances that are derived from the folder classification (vs. the file's own tags,
 # a match, a manual edit, or the filename). Only these are re-derived when a folder is reclassified,
 # so a book tracks the current classification without ever clobbering authoritative author data.
-_GRAPH_AUTHOR_PROV = frozenset({Provenance.GRAPHING.value, Provenance.DIRECTORY.value})
+# CONFIRMED_FOLDER (a user-confirmed author folder) belongs here too: it must keep tracking that
+# folder's classification, not freeze at the value the confirmation first produced.
+_GRAPH_AUTHOR_PROV = frozenset({
+    Provenance.GRAPHING.value, Provenance.DIRECTORY.value, Provenance.CONFIRMED_FOLDER.value,
+})
+# The series counterpart: the two provenances `_fill_series_ramp` stamps from a folder classified
+# `series`. A directory/filename series is only ever overwritten by the ramp, never cleared by it, so
+# it is left out; a tag/datafile/match/manual series the ramp never touches.
+_GRAPH_SERIES_PROV = frozenset({Provenance.GRAPHING.value, Provenance.CONFIRMED_FOLDER.value})
 
 
 def _part_tracks(book: BookUnit) -> list[int | None]:
@@ -434,12 +452,15 @@ def _clear_weak_identity(book: BookUnit) -> None:
 
 def _book_derivation_unchanged(stored: BookUnit, rederived: BookUnit) -> bool:
     """Whether a re-derived book copy leaves the stored book's derived caches + auto-cleaned fields
-    untouched — the fields `_rederive_root_books` fills/stamps/cleans (author, franchise,
-    local-identification confidence, title-corroboration verdict, BookState, and the repair_fields
-    cleanings: title, publish_year). A `_resync_roots` writeback skips books this returns True for."""
+    untouched — the fields `_rederive_root_books` fills/stamps/cleans (author, series, franchise,
+    local-identification confidence, title-corroboration verdict, BookState, the repair_fields
+    cleanings: title, publish_year, the author conflict a confirmed folder retracts, and the
+    folder-name conflict). A `_resync_roots` writeback skips books this returns True for."""
     return (
         stored.authors == rederived.authors
         and stored.provenance.get("authors") == rederived.provenance.get("authors")
+        and stored.series == rederived.series
+        and stored.provenance.get("series") == rederived.provenance.get("series")
         and stored.franchise == rederived.franchise
         and stored.provenance.get("franchise") == rederived.provenance.get("franchise")
         and stored.identity_confidence == rederived.identity_confidence
@@ -447,7 +468,13 @@ def _book_derivation_unchanged(stored: BookUnit, rederived: BookUnit) -> bool:
         and stored.title == rederived.title
         and stored.publish_year == rederived.publish_year
         and stored.state is rederived.state
+        and stored.findings == rederived.findings
+        and stored.acknowledged_findings == rederived.acknowledged_findings
     )
+
+
+# A conflict finding's `field` (a BookUnit attribute) to the editor's field key it is saved under.
+_SUGGESTION_FIELDS = {"title": "title", "authors": "author"}
 
 
 class AppController:
@@ -459,6 +486,10 @@ class AppController:
         self._tree_cache: tuple[tuple[int, int, int], LibraryTree] | None = None
         self._distinct_cache: dict[str, tuple[int, list[str]]] = {}  # kind -> (books_gen, values)
         self._classic_graph_cache: tuple[tuple[str, int, int], Graph] | None = None  # (root, graph_gen, books_gen)
+        # Review-queue views, per (view, input book ids), valid while the books/graph generations and
+        # the scan paths hold (see _queue_memo). The Library asks several times per repaint.
+        self._queue_cache_gen: tuple | None = None
+        self._queue_cache: dict[tuple, object] = {}
 
     def save_settings(self, config: Config) -> None:
         """Persist `config` and update the live context. The source list is rebuilt
@@ -743,6 +774,25 @@ class AppController:
             for bid in graph_author_ids:
                 copies[bid].authors = []
                 copies[bid].provenance.pop("authors", None)
+            # Same for a series the ramp filled from a folder classified `series`, so confirming,
+            # un-confirming or reclassifying that folder re-derives it now rather than on the next scan.
+            # A GRAPHING series is only cleared when it names an ancestor series folder: the
+            # known-series cross-reference also stamps GRAPHING, and the ramp would never refill that.
+            folder_series = {
+                str(n.attrs["path"]): n.attrs.get("kind_value") for n in skeleton_nodes
+                if n.physical == "directory" and n.attrs.get("kind") == "series"
+            }
+            graph_series_ids = {
+                b.id for b in root_books
+                if b.series and (
+                    b.provenance.get("series") == Provenance.CONFIRMED_FOLDER.value
+                    or (b.provenance.get("series") in _GRAPH_SERIES_PROV
+                        and self._series_from_folder(b, folder_series))
+                )
+            }
+            for bid in graph_series_ids:
+                copies[bid].series = []
+                copies[bid].provenance.pop("series", None)
             recon = graph_from_records(
                 skeleton_nodes + book_nodes, skeleton_edges + book_edges, copies, root=root,
                 # Scoped mode restores every node's persisted classification so the frozen spine keeps
@@ -765,13 +815,29 @@ class AppController:
                 apply_franchise_fill(book, folder_fr)
             # Write the re-derived graph author back onto the book copy (mirrors the franchise fill
             # above). The classify copy reflects the new classification: a real ancestor author
-            # refills it, an author-turned-Book folder clears it (dropping the book to "Needs
-            # identification").
+            # refills it, an author-turned-Book folder clears it (an authorless book reads Unsure
+            # and lands in the Queue). Compare provenance too, not just the name: confirming a folder that
+            # already named the right author keeps the same string but must still move the tier from
+            # GRAPHING to CONFIRMED_FOLDER, or the confirmation would look like a no-op.
+            # A confirmed author folder also overrides a disagreeing tag (or filename) author: the
+            # confirmation is the user's answer to "is the folder or the tag right?", so its
+            # CONFIRMED_FOLDER value is written back too and the author conflict it answered is
+            # retracted. `_fill_down` never lets it reach a manual or matched author.
             for book in root_books:
-                if book.id not in graph_author_ids:
-                    continue
                 classified = copies[book.id]
-                if book.authors == classified.authors:
+                confirmed = (classified.provenance.get("authors")
+                             == Provenance.CONFIRMED_FOLDER.value)
+                # Withdrawing a confirmation reopens the question it answered: bring back the author
+                # conflict the confirm retracted, which `_fill_down` re-raised on the copy.
+                if (book.provenance.get("authors") == Provenance.CONFIRMED_FOLDER.value
+                        and not confirmed):
+                    restore_author_conflict(book, classified)
+                if book.id not in graph_author_ids and not confirmed:
+                    continue
+                if confirmed:
+                    retract_author_conflict(book)
+                if (book.authors == classified.authors
+                        and book.provenance.get("authors") == classified.provenance.get("authors")):
                     continue
                 book.authors = list(classified.authors)
                 new_prov = classified.provenance.get("authors")
@@ -779,6 +845,28 @@ class AppController:
                     book.provenance["authors"] = new_prov
                 else:
                     book.provenance.pop("authors", None)
+            # The folder-name conflict is decided entirely by the reclassified folder (its name vs
+            # its elected value, unless confirmed), so the copy's verdict is the answer for every
+            # book: raised, kept or retracted. The stored findings then differ, so the book is saved.
+            for book in root_books:
+                sync_derived_conflicts(book, copies[book.id])
+            # Write the re-derived series back the same way. A copy the ramp stamped CONFIRMED_FOLDER
+            # is written even when the stored series came from elsewhere weak (directory/filename),
+            # since a confirmed series folder outranks those; a hard series is never fillable.
+            for book in root_books:
+                classified = copies[book.id]
+                if (book.id not in graph_series_ids
+                        and classified.provenance.get("series") != Provenance.CONFIRMED_FOLDER.value):
+                    continue
+                if (book.series == classified.series
+                        and book.provenance.get("series") == classified.provenance.get("series")):
+                    continue
+                book.series = [s.model_copy() for s in classified.series]
+                new_prov = classified.provenance.get("series")
+                if new_prov:
+                    book.provenance["series"] = new_prov
+                else:
+                    book.provenance.pop("series", None)
             # Second pass: rebuild the franchise edges from the now-filled books, then serialize.
             franchise_of = {}
             for b in root_books:
@@ -807,6 +895,14 @@ class AppController:
                 resync_state(book, ready_threshold=self.ctx.config.review_threshold)
                 rederived[book.id] = book
         return rederived, graph_writes
+
+    @staticmethod
+    def _series_from_folder(book: BookUnit, folder_series: dict[str, str | None]) -> bool:
+        """Whether `book`'s first series names a folder above it classified `series` (by path
+        string -> kind_value), i.e. the ramp supplied it rather than the known-series lookup."""
+        name = book.series[0].name
+        return any(value == name and AppController._path_under_any(str(book.source_folder), (path,))
+                   for path, value in folder_series.items())
 
     _ENTITY_KINDS = frozenset({"author", "series", "franchise"})
 
@@ -1063,6 +1159,48 @@ class AppController:
             )
             return len(result.removed_node_ids)
 
+    def prune_vanished_graph(self, validity: GraphValidity | None = None) -> int:
+        """Self-heal: drop file/directory nodes whose paths are gone from disk (organized out of the
+        scan root and removed from the library, deleted by hand), then persist the pruned per-root
+        subgraphs. `validity` reuses a `check_file_references` result the caller already has (the
+        startup check); None re-stats the graph. A live book's missing file keeps its node, and a
+        scan root that is itself absent (unmounted mount) is never touched. No-op when no scan paths
+        are configured. Returns the number of nodes removed."""
+        if not self.ctx.config.scan_paths:
+            return 0
+        with step("pruning vanished graph nodes"):
+            graph = self.ctx.library_graph
+            if validity is None:
+                validity = check_file_references(graph)
+            missing = set(validity.missing_dirs) | set(validity.missing_files)
+            if not missing:
+                return 0
+
+            def root_present(root: str) -> bool:
+                try:
+                    return Path(root).is_dir()
+                except OSError:
+                    return False
+
+            result = prune_missing(
+                graph,
+                missing_node_ids=missing,
+                live_book_ids={b.id for b in self.ctx.books.list_all()},
+                root_present=root_present,
+            )
+            if not result:
+                return 0
+            for r in result.affected_roots:
+                nodes_r = [n for n in graph.nodes.values() if n.root == r]
+                edges_r = [e for e in graph.edges if e.root == r]
+                self.ctx.graph.replace_subgraph(Path(r), nodes_r, edges_r)
+            self._graph_cache.clear()
+            logger.info(
+                f"graph prune: removed {len(result.removed_node_ids)} vanished node(s) and "
+                f"{result.removed_edges} edge(s) across {len(result.affected_roots)} root(s)"
+            )
+            return len(result.removed_node_ids)
+
     def rebuild_missing_graph(self) -> int:
         """Self-heal: for any book not represented in the in-memory graph, rebuild its
         scan root's entity records from the existing books (no scan, no filesystem walk).
@@ -1120,6 +1258,9 @@ class AppController:
             self.ctx.operations.delete_for_book(bid, commit=False)
             self.ctx.books.delete(bid, commit=(i == last))  # final delete flushes the batch
         self._resync_scope(folders)
+        # Organized-away books leave their file/directory skeleton behind (the re-derive keeps what
+        # the graph already holds); drop the part that is gone from disk.
+        self.prune_vanished_graph()
         return len(ids)
 
     def remove_from_library(self, book_ids: Iterable[str]) -> int:
@@ -1795,6 +1936,36 @@ class AppController:
         book.touch()
         self.ctx.books.upsert(book)
 
+    def upgrade_legacy_findings(self) -> int:
+        """Give conflict findings stored before findings carried structure their field, disputed
+        value and folder value, so the one-click fix is offered without a rescan; drop findings from
+        a retired check that nothing can clear. A finding whose wording changed keeps its dismissal:
+        the acknowledgement moves to the new key. Idempotent (an up-to-date library writes nothing);
+        returns the number of books updated."""
+        updated = 0
+        for book in self.ctx.books.list_all():
+            findings: list[Finding] = []
+            renamed: dict[str, str | None] = {}   # old key -> new key, or None when dropped
+            for finding in book.findings:
+                upgraded = upgrade_legacy_conflict(finding)
+                if upgraded is None:
+                    renamed[finding.key] = None
+                    continue
+                if upgraded.key != finding.key:
+                    renamed[finding.key] = upgraded.key
+                findings.append(upgraded)
+            if findings == book.findings:
+                continue
+            acks = []
+            for key in book.acknowledged_findings:
+                new = renamed.get(key, key)
+                if new is not None and new not in acks:
+                    acks.append(new)
+            book.findings, book.acknowledged_findings = findings, acks
+            self.ctx.books.upsert(book)
+            updated += 1
+        return updated
+
     def dedupe_colliding_covers(self) -> int:
         """One-time repair for covers cached before the fix that keyed the cache file
         on the folder. Clustered books that share a source folder all wrote to the same
@@ -1899,9 +2070,8 @@ class AppController:
     @timed("library_tree")
     def library_tree(self) -> LibraryTree:
         """Group all books into the entity-model tree, read from the maintained graph
-        (`ctx.library_graph`). Conservative: `all_books`/`needs_id` come from `ctx.books`,
-        so a book the graph hasn't placed still shows (in All, and under Needs
-        identification) rather than vanishing."""
+        (`ctx.library_graph`). Conservative: `all_books` comes from `ctx.books`, so a book
+        the graph hasn't placed still shows (in All) rather than vanishing."""
         key = (
             self.ctx.books.generation,
             self.ctx.aliases.generation,
@@ -2125,34 +2295,67 @@ class AppController:
         book.touch()
         self.ctx.books.upsert(book)
 
-    _SEVERITY_RANK: ClassVar[dict[FindingSeverity, int]] = {
-        FindingSeverity.ERROR: 0,
-        FindingSeverity.WARN: 1,
-        FindingSeverity.INFO: 2,
-    }
-
     def _active_findings(self, book: BookUnit) -> list[Finding]:
         """Findings not dismissed via acknowledge, excluding the ones retired from the user-facing
         surface (e.g. LOOSE_IN_AUTHOR — the normal loose-file-in-author layout)."""
-        return [
-            f for f in book.findings
-            if f.code not in book.acknowledged_findings and f.code not in SUPPRESSED_FINDINGS
-        ]
+        return active_findings(book)
 
-    def books_needing_attention(self) -> list[BookUnit]:
-        """All books carrying at least one un-acknowledged finding, most severe first."""
-        flagged = [b for b in self.ctx.books.list_all() if self._active_findings(b)]
-        return sorted(
-            flagged,
-            key=lambda b: min(self._SEVERITY_RANK[f.severity] for f in self._active_findings(b)),
-        )
+    _QUEUE_MEMO_MAX = 32  # distinct filter sets remembered per generation
 
-    def acknowledge_finding(self, book: BookUnit, code: FindingCode) -> None:
-        """Dismiss an advisory finding so a re-scan won't resurface it."""
-        if code not in book.acknowledged_findings:
-            book.acknowledged_findings = [*book.acknowledged_findings, code]
+    def _queue_memo[T](self, view: tuple, books: list[BookUnit] | None,
+                       build: Callable[[list[BookUnit]], T]) -> T:
+        """Memoize a queue view on the inputs it reads: the book store (states, findings, scores),
+        the maintained graph (folder kinds), the scan paths (cause roots), and which books were
+        asked about. Any write bumps a generation, which drops every entry."""
+        gen = (self.ctx.books.generation, self.ctx.library_graph.generation,
+               tuple(str(p) for p in self.ctx.config.scan_paths))
+        if gen != self._queue_cache_gen or len(self._queue_cache) >= self._QUEUE_MEMO_MAX:
+            self._queue_cache_gen, self._queue_cache = gen, {}
+        key = (view, None if books is None else tuple(b.id for b in books))
+        if key not in self._queue_cache:
+            self._queue_cache[key] = build(self.ctx.books.list_all() if books is None else books)
+        return self._queue_cache[key]  # type: ignore[return-value]
+
+    def review_queue(self, books: list[BookUnit] | None = None) -> Queue:
+        """The books that need a person, grouped by probable cause (see core/queue.py). `books`
+        narrows it (the Library passes its filtered set); None means the whole library. Memoized."""
+        return self._queue_memo(("queue",), books, lambda pool: build_queue(
+            pool, root_for=self._scan_root_for_path, kind_of=self.folder_classification))
+
+    def books_to_check_matches(self, books: list[BookUnit] | None = None) -> list[BookUnit]:
+        """Matched books whose provider fit stayed under the Ready threshold, worst first. Memoized."""
+        threshold = self.ctx.config.review_threshold
+        return self._queue_memo(("check", threshold), books,
+                                lambda pool: check_matches(pool, threshold))
+
+    def acknowledge_finding(self, book: BookUnit, key: str) -> None:
+        """Dismiss ONE advisory finding so a re-scan won't resurface it.
+
+        `key` is a `Finding.key` — the code AND what the finding says — not a bare code. A book can
+        hold several findings under one code (METADATA_CONFLICT is raised by three unrelated
+        checks), and dismissing one must leave the others standing.
+        """
+        if key not in book.acknowledged_findings:
+            book.acknowledged_findings = [*book.acknowledged_findings, key]
             book.touch()
             self.ctx.books.upsert(book)
+
+    def apply_finding_suggestion(self, book: BookUnit, key: str) -> BookUnit:
+        """Fix a conflict finding with the folder's value: write `suggested` into the finding's field
+        as a manual edit (the detail editor's Save path, so it is undoable), then acknowledge it.
+
+        The acknowledgement is needed because the album check compares the file's own tag, which a
+        book edit does not change; the next Write tags fixes the file. Returns the updated book,
+        followed to its current id in case the scoped re-derive churned it."""
+        finding = next((f for f in self._active_findings(book) if f.key == key), None)
+        if finding is None or finding.field not in _SUGGESTION_FIELDS or not finding.suggested:
+            raise ValueError(f"no folder value to apply for finding {key!r}")
+        self.save_fields(book, {_SUGGESTION_FIELDS[finding.field]: finding.suggested})
+        # save_fields' re-derive may have written a fresh copy; acknowledge on the stored book so the
+        # upsert does not overwrite that copy with this stale object.
+        updated = self.get_book(self.resolve_detail_target(book) or book.id) or book
+        self.acknowledge_finding(updated, key)
+        return updated
 
     def tag_plan(self, book: BookUnit) -> TagPlan:
         """The dry-run preview of writing this book's metadata into its files."""
@@ -2289,46 +2492,52 @@ class AppController:
         self.undo(batch_id)
         return True
 
-    def mark_ready(self, book: BookUnit) -> None:
-        """Mark a book Ready by human approval. A person has reviewed and accepted it, so this is a
-        manual confirmation: it forces confidence to maximum rather than leaving the pre-match guess
-        in place. See confirm_confidence."""
-        self.confirm_confidence(book)
+    def mark_ready(self, book: BookUnit) -> int:
+        """Mark a book Ready by human approval: the user has reviewed it and says it is right.
 
-    def mark_ready_books(self, books: list[BookUnit]) -> int:
-        """Mark every book in `books` Ready by human approval, skipping any with a blocking error.
-        The single-book button is disabled on a blocking error (no in-app edit fixes missing or
-        corrupt files), so the bulk action must not confirm them either. Returns the number marked."""
-        marked = [b for b in books if not has_blocking_error(b)]
-        for book in marked:
-            self.confirm_confidence(book)
-        return len(marked)
+        That settles it, so the book is flagged manually confirmed (identity reads 100 of a possible
+        100) and its open advisory findings are acknowledged: saying "this book is right" answers
+        the concerns that asked whether it was. The match score is left alone; it measures how well
+        a source record fitted, and a confirmation is not a match.
 
-    def confirm_confidence(self, book: BookUnit) -> None:
-        """Manually confirm a book: force confidence to 100, mark it Ready, and
-        flag it as manual so the badge/recheck know it was set by hand.
+        A book with a blocking error (a missing folder, a corrupt file) cannot be confirmed: no edit
+        in the app fixes those, and acknowledging them would hide the fault.
 
-        Confirming also acknowledges the book's open advisory findings: saying "this book is right"
-        settles the concerns that asked whether it was. Blocking findings can never arrive here (the
-        single-book button is disabled on one and the bulk path filters them out), so a corrupt file
-        or a missing folder is never cleared by a confirmation."""
-        book.confidence = 100.0
-        book.confidence_signals = [
-            ConfidenceSignal(name="manual_confirmation", points=100, detail="Manually confirmed")
-        ]
+        Returns how many findings it settled, so the caller can say so: settling them silently hid a
+        real title conflict behind a bare "Marked ready"."""
+        if has_blocking_error(book):
+            raise ValueError(f"cannot mark ready: {blocking_reason(book)}")
         book.manually_confirmed = True
-        for finding in self._active_findings(book):
-            if finding.code not in book.acknowledged_findings:
-                book.acknowledged_findings = [*book.acknowledged_findings, finding.code]
+        settled = [f.key for f in self._active_findings(book)
+                   if f.key not in book.acknowledged_findings]
+        book.acknowledged_findings = [*book.acknowledged_findings, *settled]
+        self._restamp_identity(book)
         mark(book, Phase.IDENTIFY, PhaseState.FRESH)
         resync_state(book, ready_threshold=self.ctx.config.review_threshold)
         book.touch()
         self.ctx.books.upsert(book)
+        return len(settled)
+
+    def mark_ready_books(self, books: list[BookUnit]) -> int:
+        """Mark every book in `books` Ready by human approval, skipping any with a blocking error
+        (see mark_ready). Returns the number marked."""
+        marked = [b for b in books if not has_blocking_error(b)]
+        for book in marked:
+            self.mark_ready(book)
+        return len(marked)
+
+    @staticmethod
+    def _restamp_identity(book: BookUnit) -> None:
+        """Recompute identity confidence after a change to what settles the book (a confirmation
+        made or withdrawn). The score reads no graph, so this needs no re-derive."""
+        book.identity_confidence = book_identity_confidence(book)
 
     async def recheck_confidence(self, book: BookUnit) -> None:
         """Revert to auto confidence: re-query all sources, rescore, clear the
         manual flag, and persist."""
         book = self._apply_confirmed([book])[0]
+        book.manually_confirmed = False
+        self._restamp_identity(book)
         results = await gather_matches(self.ctx.sources, query_for_book(book))
         self._rescore_after_match(book, results)
         book.touch()
@@ -2411,7 +2620,7 @@ class AppController:
 
     def apply_identify(self, plan: IdentifyPlan) -> IdentifySummary:
         """Fill-empty apply the confident proposals (Ready) and re-score the rest
-        (Needs review), in one undo batch. Manually-confirmed and organized books
+        (Unsure), in one undo batch. Manually-confirmed and organized books
         are not in the plan and are never touched."""
         items: list[tuple[BookUnit, dict[str, str | None], str]] = []
         for p in plan.proposals:
@@ -2525,7 +2734,6 @@ class AppController:
         outcome = self._score(book, results)
         book.confidence = outcome.confidence
         book.confidence_signals = outcome.signals
-        book.manually_confirmed = False
         has_identity = bool(book.authors) or bool(book.series)
         ready = (
             outcome.confidence >= self.ctx.config.review_threshold
@@ -2673,6 +2881,33 @@ class AppController:
         self.ctx.overrides.set(str(path), kind, value)
         self._graph_cache.clear()
         self._resync_roots({self._scan_root_for_path(path)})
+
+    def accept_folder_name(self, path: Path) -> None:
+        """Take an author folder's own name as its author: the reverse of accepting what its books'
+        tags elected. A manual classification, so every book under it follows the folder."""
+        self.set_node_classification(path, "author", path.name)
+
+    def accept_folder_name_for(self, book: BookUnit) -> None:
+        """`accept_folder_name` for the author folder a book sits under (its nearest ancestor
+        classified author, the folder its folder-name finding is about). Resolved now rather than
+        stored on the finding, so a moved or reclassified library never acts on a stale path."""
+        root = self._scan_root_for_path(book.source_folder)
+        folder = nearest_classified(book.source_folder, root, self.folder_classification, {"author"})
+        if folder is None:
+            raise ValueError(f"no author folder above {book.source_folder}")
+        self.accept_folder_name(folder)
+
+    def confirm_node_classification(self, path: Path) -> bool:
+        """Confirm the folder's CURRENT classification as right (the Tree view's one-click Confirm):
+        persist its present kind and value as a manual override, which re-derives its books so the
+        value it supplies counts as the user's word. False when the folder has no classified node."""
+        node = self.ctx.library_graph.nodes.get(DirectoryNode.id_for(path))
+        kind = str(node.attrs.get("kind", "")) if node is not None else ""
+        if not kind or kind == "unknown":
+            return False
+        value = node.attrs.get("kind_value")
+        self.set_node_classification(path, kind, str(value) if value else None)
+        return True
 
     def clear_node_classification(self, path: Path) -> None:
         """Remove the manual classification for `path` (revert to auto) and invalidate cache."""

@@ -14,13 +14,12 @@ from typing import NamedTuple
 
 from nicegui import ui
 
-from colophon.core.attention import attention_items
+from colophon.core.attention import AttentionItem, attention_items
 from colophon.core.guidance import FixAction, review_guidance
 from colophon.core.models import (
     BookState,
     BookUnit,
     EmbeddedTags,
-    FindingCode,
     Phase,
     PhaseState,
 )
@@ -41,10 +40,14 @@ class AttentionActions:
     organize: Callable[[], None]
     files: Callable[[], None]
     matches: Callable[[], None]
-    acknowledge: Callable[[FindingCode], None]
+    acknowledge: Callable[[str], None]   # takes a Finding.key, not a bare code
     delete: Callable[[], None]
     rerun_phase: Callable[[BookUnit, Phase], Awaitable[None]]
     fix_extension: Callable[[], None]
+    # Writes a conflict item's folder value into its field; gets the button so it can show busy.
+    use_suggested: Callable[[AttentionItem, ui.button], Awaitable[None]]
+    # Makes a folder-name item's author folder take its own name as author; also gets the button.
+    use_folder_name: Callable[[AttentionItem, ui.button], Awaitable[None]]
 
 
 _PHASE_LABELS: dict[Phase, str] = {
@@ -119,7 +122,7 @@ def _render_review_reasons(book: BookUnit) -> None:
     reasons = review_reasons(book)
     if not reasons:
         return
-    ui.label("Needs review because").classes("colophon-seccap")
+    ui.label("Unsure because").classes("colophon-seccap")
     with ui.column().classes("w-full q-gutter-xs"):
         for reason in reasons:
             with ui.row().classes("items-start no-wrap q-gutter-xs"):
@@ -201,6 +204,8 @@ _ACTION_META: dict[FixAction, tuple[str, str]] = {
     FixAction.ACKNOWLEDGE: ("Acknowledge", "check"),
     FixAction.DELETE: ("Delete", "delete"),
     FixAction.FIX_EXTENSION: ("Fix extension", "edit"),
+    FixAction.USE_SUGGESTED: ("Use the folder's value", "done"),  # labelled with the value itself
+    FixAction.USE_FOLDER_NAME: ("Use folder name", "drive_file_rename_outline"),  # and the name
 }
 
 
@@ -209,18 +214,36 @@ def render(controller, book: BookUnit, *, actions: AttentionActions) -> None:
     timeline (with reserved, disabled per-phase re-run buttons), the confidence-signal
     breakdown, classification signals, and the Attention section (findings + a suggested
     next action each)."""
-    from colophon.ui.workspace import _STATE_BADGE, _confidence_color  # local: avoid import cycle
+    from colophon.ui.workspace import (  # local: avoid import cycle
+        _STATE_BADGE,
+        _confidence_color,
+        identity_badge,
+    )
 
     logger.debug(f"rendering At a Glance tab for book {book.id}")
 
-    def _action_button(action: FixAction, code: FindingCode | None = None) -> None:
+    def _action_button(action: FixAction, item: AttentionItem | None = None) -> None:
         text, icon = _ACTION_META[action]
+        if action is FixAction.USE_SUGGESTED:
+            if item is None or not item.suggested:
+                return
+            button = ui.button(f'Use "{item.suggested}"', icon=icon).props("flat dense no-caps")
+            button.on_click(lambda i=item, btn=button: actions.use_suggested(i, btn))
+            return
+        if action is FixAction.USE_FOLDER_NAME:
+            if item is None or not item.suggested:
+                return
+            button = ui.button(f'{text} "{item.suggested}"', icon=icon).props("flat dense no-caps")
+            button.on_click(lambda i=item, btn=button: actions.use_folder_name(i, btn))
+            return
+        ack_key = item.key if item is not None else None
         handlers: dict[FixAction, Callable[[], None]] = {
             FixAction.REPROBE: actions.reprobe,
             FixAction.ORGANIZE: actions.organize,
             FixAction.FILES: actions.files,
             FixAction.MATCHES: actions.matches,
-            FixAction.ACKNOWLEDGE: (lambda c=code: actions.acknowledge(c)) if code else (lambda: None),
+            FixAction.ACKNOWLEDGE: ((lambda k=ack_key: actions.acknowledge(k)) if ack_key
+                                    else (lambda: None)),
             FixAction.DELETE: actions.delete,
             FixAction.FIX_EXTENSION: actions.fix_extension,
         }
@@ -230,20 +253,24 @@ def render(controller, book: BookUnit, *, actions: AttentionActions) -> None:
         with ui.row().classes("items-center q-gutter-sm"):
             label, color = _STATE_BADGE.get(book.state, (book.state.value, "grey-6"))
             ui.badge(label).props(f"color={color} outline").tooltip(state_description(book.state))
-            # The two confidences are distinct and both shown here, labelled: identity is the
-            # pre-match local-identification rollup from the graph; match is the post-match score.
-            ui.badge(f"Identity {book.identity_confidence:.0f}").props(
-                f"color={_confidence_color(book.identity_confidence)}"
-            ).tooltip(
-                "Local-identification confidence: how sure we are we've identified this book "
-                "from your library's structure and file tags, before matching an online source."
-            )
-            ui.badge(f"Match {book.confidence:.0f}").props(
-                f"color={_confidence_color(book.confidence)}"
-            ).tooltip("Match confidence: how strongly a matched source agrees. 0 until matched.")
-            ui.label(f"/ threshold {controller.review_threshold():.0f}").classes(
-                "colophon-muted text-caption"
-            )
+            # The two confidences are distinct and both shown here, labelled: identity is how well all
+            # the evidence (a match included) backs the book; match is the one source record's fit.
+            # Identity carries its ceiling because it is a score out of what its class of evidence
+            # can prove (70 locally, 95 matched, 100 confirmed), never out of 100.
+            _ilabel, _icolor, _itip = identity_badge(book)
+            ui.badge(f"Identity {_ilabel}").props(f"color={_icolor}").tooltip(_itip)
+            # The match score measures how closely one source record fitted, so a book no source has
+            # been matched against has no score: "Match 0" in red read as a failed match.
+            if book.confidence > 0:
+                ui.badge(f"Match {book.confidence:.0f}").props(
+                    f"color={_confidence_color(book.confidence)}"
+                ).tooltip(
+                    "How closely the matched source record fits this book. At or above "
+                    f"{controller.review_threshold():.0f}, a match marks the book Ready on its own."
+                )
+            else:
+                ui.badge("Not matched").props("color=grey-8 outline").tooltip(
+                    "No source has been matched against this book yet.")
 
         _render_review_reasons(book)
         if review_reasons(book) and book.state not in (
@@ -362,4 +389,4 @@ def render(controller, book: BookUnit, *, actions: AttentionActions) -> None:
                     ui.label(item.suggestion).classes("colophon-muted text-caption q-pl-lg")
                     with ui.row().classes("q-pl-lg q-gutter-xs"):
                         for action in item.actions:
-                            _action_button(action, item.code)
+                            _action_button(action, item)

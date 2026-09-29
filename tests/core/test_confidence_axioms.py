@@ -272,3 +272,64 @@ def test_a_peripheral_field_match_does_not_lift_the_ceiling():
     assert cf_match_ceiling(b, ScoreCtx()) == []
     b.provenance = {"genres": "audnexus", "authors": "audnexus"}
     assert cf_match_ceiling(b, ScoreCtx())[0].ceiling == CEIL_MATCH
+
+
+def _ceiling_the_engine_applied(book) -> float:
+    """The ceiling `score_identity` actually used, read back off the signal it records."""
+    signals = score_identity(book, ScoreCtx()).signals
+    return next(s.points for s in signals if s.name == "ceiling_applied") / 100
+
+
+def test_identity_ceiling_matches_the_engine(tmp_path):
+    """`identity_ceiling` is a second statement of a rule the engine already owns, so the two are
+    pinned together: the UI reads the standalone one to say what a score is out of, and a drift
+    between them would misreport every book."""
+    from colophon.core.confidence_axioms import identity_ceiling
+    from colophon.core.models import Provenance
+
+    for confirmed in (False, True):
+        for matched in (False, True):
+            book = BookUnit.new(source_folder=tmp_path / "Dune")
+            book.title, book.authors = "Dune", ["Frank Herbert"]
+            book.provenance["authors"] = (
+                Provenance.HARDCOVER.value if matched else Provenance.DIRECTORY.value)
+            book.manually_confirmed = confirmed
+            assert identity_ceiling(book) == _ceiling_the_engine_applied(book), (
+                f"confirmed={confirmed} matched={matched}")
+
+
+def test_identity_ceiling_ignores_a_match_on_a_peripheral_field(tmp_path):
+    """A provider filling in genres has not verified who wrote the book, so it must not lift the
+    ceiling. Same rule `cf_match_ceiling` enforces, checked through the standalone reader."""
+    from colophon.core.confidence_axioms import CEIL_LOCAL, identity_ceiling
+    from colophon.core.models import Provenance
+
+    book = BookUnit.new(source_folder=tmp_path / "Dune")
+    book.title, book.authors = "Dune", ["Frank Herbert"]
+    book.provenance["authors"] = Provenance.DIRECTORY.value
+    book.provenance["genres"] = Provenance.HARDCOVER.value
+    assert identity_ceiling(book) == CEIL_LOCAL
+
+
+def test_a_confirmed_folder_author_scores_like_a_manual_one():
+    """The user confirmed the folder that supplied this author, so it is their word for it."""
+    from pathlib import Path
+
+    from colophon.core.confidence_axioms import ScoreCtx, score_identity
+    from colophon.core.models import BookUnit, Provenance
+
+    def book(prov: str) -> BookUnit:
+        # Not an Author/Title layout: a parent folder named after the author adds its own
+        # folder-containment vote, which saturates author support for every provenance and hides
+        # the weight difference this test exists to check.
+        b = BookUnit.new(source_folder=Path("/lib/audiobooks/Dune"))
+        b.title, b.authors = "Dune", ["Frank Herbert"]
+        b.provenance = {"authors": prov, "title": Provenance.DIRECTORY.value}
+        return b
+
+    confirmed = score_identity(book(Provenance.CONFIRMED_FOLDER.value), ScoreCtx()).score
+    manual = score_identity(book(Provenance.MANUAL.value), ScoreCtx()).score
+    graph = score_identity(book(Provenance.GRAPHING.value), ScoreCtx()).score
+    assert confirmed == manual
+    assert confirmed > graph
+    assert confirmed <= 70.0   # still the local ceiling: the folder vouches for the author only

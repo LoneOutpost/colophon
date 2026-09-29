@@ -821,6 +821,83 @@ def test_fill_title_corroboration_stamps_and_flags(tmp_path):
     assert any(f.code == FindingCode.METADATA_CONFLICT for f in contra.findings)
 
 
+def test_fill_title_corroboration_retracts_a_finding_the_verdict_no_longer_supports(tmp_path):
+    """A METADATA_CONFLICT raised by an earlier pass must go when the verdict stops saying
+    contradict. The verdict is recomputed every derive, so a finding that outlives it accuses the
+    book of a conflict its own stored verdict denies — which is what a user sees after they fix the
+    title the finding complained about."""
+    from colophon.core.models import BookUnit, Finding, FindingCode, FindingSeverity, Provenance
+    from colophon.core.node_classify import _fill_title_corroboration
+
+    b = BookUnit.new(source_folder=tmp_path / "At Risk")
+    b.title, b.authors = "At Risk", ["Stella Rimington"]
+    b.provenance["authors"] = Provenance.TAG.value
+    # Left behind by a pass taken while the title was still wrong.
+    stale = Finding(code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+                    detail='metadata title "Some Other Book" vs folder "At Risk"')
+    b.findings = [stale]
+    b.acknowledged_findings = [stale.key]
+
+    _fill_title_corroboration([b])
+
+    assert b.title_corroboration == "agree"
+    assert not any(f.code == FindingCode.METADATA_CONFLICT for f in b.findings)
+    # The dismissal went with it: it settled a conflict that no longer exists, and leaving it would
+    # silently pre-answer the NEXT, different contradiction on this book.
+    assert stale.key not in b.acknowledged_findings
+
+
+def test_fill_title_corroboration_keeps_a_legacy_bare_code_dismissal(tmp_path):
+    """A bare-code entry predates per-finding keys and still covers the two other checks sharing
+    METADATA_CONFLICT, so retracting our finding must not remove it and un-dismiss theirs."""
+    from colophon.core.models import BookUnit, Finding, FindingCode, FindingSeverity, Provenance
+    from colophon.core.node_classify import _fill_title_corroboration
+
+    b = BookUnit.new(source_folder=tmp_path / "At Risk")
+    b.title, b.authors = "At Risk", ["Stella Rimington"]
+    b.provenance["authors"] = Provenance.TAG.value
+    b.findings = [Finding(code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+                          detail='metadata title "Some Other Book" vs folder "At Risk"')]
+    b.acknowledged_findings = ["metadata_conflict"]
+
+    _fill_title_corroboration([b])
+
+    assert not any(f.code == FindingCode.METADATA_CONFLICT for f in b.findings)
+    assert b.acknowledged_findings == ["metadata_conflict"]
+
+
+def test_fill_title_corroboration_retracts_only_its_own_conflict(tmp_path):
+    """Three independent checks raise METADATA_CONFLICT — this pass, the album-vs-folder test in
+    classify.py, and the author variant. Retracting must not sweep away the other two: they test
+    different things and a title that now agrees says nothing about either."""
+    from colophon.core.models import BookUnit, Finding, FindingCode, FindingSeverity, Provenance
+    from colophon.core.node_classify import _fill_title_corroboration
+
+    b = BookUnit.new(source_folder=tmp_path / "At Risk")
+    b.title, b.authors = "At Risk", ["Stella Rimington"]
+    b.provenance["authors"] = Provenance.TAG.value
+    b.findings = [
+        Finding(code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+                detail='metadata title "Some Other Book" vs folder "At Risk"'),   # ours: stale
+        Finding(code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+                detail='folder "At Risk" vs tag "Higher Education"'),             # classify.py
+        Finding(code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+                detail="author: tag 'X' vs folder 'Y'"),                          # author variant
+        Finding(code=FindingCode.EMPTY_AUDIO, severity=FindingSeverity.ERROR, detail="zero length"),
+    ]
+    b.acknowledged_findings = [FindingCode.METADATA_CONFLICT]
+
+    _fill_title_corroboration([b])
+
+    details = [f.detail for f in b.findings]
+    assert 'metadata title "Some Other Book" vs folder "At Risk"' not in details
+    assert 'folder "At Risk" vs tag "Higher Education"' in details
+    assert "author: tag 'X' vs folder 'Y'" in details
+    assert "zero length" in details
+    # A conflict of another kind still stands, so the code-keyed acknowledgement must stay.
+    assert FindingCode.METADATA_CONFLICT in b.acknowledged_findings
+
+
 def test_fill_title_corroboration_mutates_no_field(tmp_path):
     from colophon.core.models import BookUnit, Provenance
     from colophon.core.node_classify import _fill_title_corroboration
@@ -921,3 +998,285 @@ def test_identity_confidence_no_longer_certifies_a_lone_tag(tmp_path):
                                                                  album="Dune"))]
     score = book_identity_confidence(book, Graph(), tmp_path)
     assert score <= 70, f"local-only evidence must not exceed the ceiling, got {score}"
+
+
+def _node(g, path, kind, value, source):
+    d = DirectoryNode(path=Path(path))
+    d.kind, d.kind_value, d.kind_source = kind, value, source
+    if kind == "author":
+        d.author = value
+    g.directories[d.id] = d
+    return d
+
+
+def test_a_confirmed_series_folder_stamps_confirmed_folder():
+    from colophon.core.node_classify import _fill_series_ramp
+    g = Graph()
+    _node(g, "/lib/Vlad Taltos", "series", "Vlad Taltos", "manual")
+    b = _book("/lib/Vlad Taltos/02 - Yendi")
+    _fill_series_ramp(g, [b], root=Path("/lib"))
+    assert b.series[0].name == "Vlad Taltos"
+    assert b.provenance["series"] == "confirmed_folder"
+
+
+def test_an_auto_series_folder_still_stamps_graphing():
+    from colophon.core.node_classify import _fill_series_ramp
+    g = Graph()
+    _node(g, "/lib/Vlad Taltos", "series", "Vlad Taltos", "")
+    b = _book("/lib/Vlad Taltos/02 - Yendi")
+    _fill_series_ramp(g, [b], root=Path("/lib"))
+    assert b.provenance["series"] == "graphing"
+
+
+def test_a_confirmed_author_folder_stamps_confirmed_folder_not_manual():
+    """MANUAL would freeze the author: re-derives skip it and a later reclassify never moves it."""
+    from colophon.core.node_classify import _fill_down
+    g = Graph()
+    _node(g, "/lib/Frank Herbert", "author", "Frank Herbert", "manual")
+    b = _book("/lib/Frank Herbert/Dune")
+    _fill_down(g, [b], {}, root=Path("/lib"), author_depth=None)
+    assert b.authors == ["Frank Herbert"]
+    assert b.provenance["authors"] == "confirmed_folder"
+
+
+def test_a_confirmed_author_folder_settles_a_tag_that_disagrees_with_it():
+    """Confirming the folder is the user's answer to 'is the folder or the tag right?': the folder's
+    author wins and the author conflict it answered is retracted, dismissal and all."""
+    from colophon.core.models import Finding, FindingCode, FindingSeverity
+    from colophon.core.node_classify import _fill_down
+    g = Graph()
+    _node(g, "/lib/Tom Clancy", "author", "Tom Clancy", "manual")
+    b = _book("/lib/Tom Clancy/Rainbow Six", authors=["Tom Clancy - Rainbow Six"], prov="tag")
+    author_conflict = Finding(code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+                              detail="author: tag 'Tom Clancy - Rainbow Six' vs folder 'Tom Clancy'")
+    title_conflict = Finding(code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+                             detail='metadata title "X" vs folder "Rainbow Six"')
+    b.findings = [author_conflict, title_conflict]
+    b.acknowledged_findings = [author_conflict.key, title_conflict.key]
+    _fill_down(g, [b], {}, root=Path("/lib"), author_depth=None)
+    assert b.authors == ["Tom Clancy"]
+    assert b.provenance["authors"] == "confirmed_folder"
+    assert b.findings == [title_conflict]
+    assert b.acknowledged_findings == [title_conflict.key]
+
+
+def test_a_confirmed_author_folder_never_overwrites_a_manual_author():
+    from colophon.core.node_classify import _fill_down
+    g = Graph()
+    _node(g, "/lib/Tom Clancy", "author", "Tom Clancy", "manual")
+    b = _book("/lib/Tom Clancy/Red Rabbit", authors=["Grant Blackwood"], prov="manual")
+    _fill_down(g, [b], {}, root=Path("/lib"), author_depth=None)
+    assert b.authors == ["Grant Blackwood"]
+    assert b.provenance["authors"] == "manual"
+
+
+_FOLDER_NAME_DETAIL = "folder name: folder 'Neal Stephenson' vs tags 'Top 100 Sci-Fi Books'"
+
+
+def _folder_name_findings(book):
+    from colophon.core.models import FindingCode
+    return [f for f in book.findings
+            if f.code == FindingCode.METADATA_CONFLICT and (f.detail or "").startswith("folder name:")]
+
+
+def test_an_author_folder_whose_name_disagrees_with_its_elected_value_flags_its_books():
+    # A bulk tagger stamped every book's artist, so the tags elected that string as the folder's
+    # author and every book agrees with it: only the folder's own name exposes the mistake.
+    from colophon.core.node_classify import _fill_folder_name_conflict
+    g = Graph()
+    _node(g, "/lib/Neal Stephenson", "author", "Top 100 Sci-Fi Books", "")
+    b = _book("/lib/Neal Stephenson/Neal Stephenson.-.Cryptonomicon",
+              authors=["Top 100 Sci-Fi Books"], prov="tag")
+    _fill_folder_name_conflict(g, [b], root=Path("/lib"))
+    _fill_folder_name_conflict(g, [b], root=Path("/lib"))   # re-derive must not stack a copy
+    assert [f.detail for f in _folder_name_findings(b)] == [_FOLDER_NAME_DETAIL]
+
+
+def test_a_folder_name_conflict_is_retracted_once_the_folder_agrees_or_is_confirmed():
+    from colophon.core.node_classify import _fill_folder_name_conflict
+    root = Path("/lib")
+    for kind, value, source in (("author", "Neal Stephenson", ""),        # names now agree
+                                ("author", "Top 100 Sci-Fi Books", "manual"),  # the user's word
+                                ("series", "Top 100 Sci-Fi Books", "")):   # no longer an author
+        g = Graph()
+        _node(g, "/lib/Neal Stephenson", kind, value, source)
+        b = _book("/lib/Neal Stephenson/Cryptonomicon")
+        g2 = Graph()
+        _node(g2, "/lib/Neal Stephenson", "author", "Top 100 Sci-Fi Books", "")
+        _fill_folder_name_conflict(g2, [b], root=root)
+        [raised] = _folder_name_findings(b)
+        b.acknowledged_findings = [raised.key]
+        _fill_folder_name_conflict(g, [b], root=root)
+        assert _folder_name_findings(b) == [], (kind, value, source)
+        assert b.acknowledged_findings == [], (kind, value, source)
+
+
+def test_classify_nodes_raises_the_folder_name_conflict_from_tag_consensus(tmp_path):
+    # End to end through the classifier: the elected value comes from the books' tag artists.
+    from colophon.core.graph_classify import classify_graph
+    from colophon.core.models import EmbeddedTags, SourceFile
+    from colophon.core.node_classify import classify_nodes
+
+    author = tmp_path / "Neal Stephenson"
+    books_by_folder = {}
+    for title in ("Cryptonomicon", "Anathem", "Seveneves"):
+        folder = author / f"Neal Stephenson.-.{title}"
+        b = _book(str(folder), authors=["Top 100 Sci-Fi Books"], prov="tag")
+        b.title = title
+        b.source_files = [SourceFile(path=folder / "01.mp3", size=1, duration_seconds=0.0,
+                                     ext="mp3", tags=EmbeddedTags(artist="Top 100 Sci-Fi Books"))]
+        books_by_folder[str(folder)] = [b]
+    g = _graph_with(books_by_folder, tmp_path)
+    author_node = _dir(g, str(author))
+    root_node = g.directories[DirectoryNode.id_for(tmp_path)]
+    for folder in books_by_folder:
+        fid = DirectoryNode.id_for(Path(folder))
+        root_node.child_dirs.remove(fid)
+        author_node.child_dirs.append(fid)
+    root_node.child_dirs.append(author_node.id)
+    classify_graph(g, root=tmp_path)
+    books = [bn.book for bn in g.books.values()]
+    classify_nodes(g, books, root=tmp_path, overrides={})
+
+    assert author_node.kind == "author" and author_node.kind_value == "Top 100 Sci-Fi Books"
+    for b in books:
+        assert [f.detail for f in _folder_name_findings(b)] == [_FOLDER_NAME_DETAIL], b.findings
+
+
+def test_title_conflict_carries_the_field_and_the_folders_title(tmp_path):
+    from colophon.core.models import BookUnit, FindingCode, Provenance
+    from colophon.core.node_classify import _fill_title_corroboration
+
+    book = BookUnit.new(source_folder=tmp_path / "At Risk")
+    book.title, book.authors = "Some Other Book", ["Stella Rimington"]
+    book.provenance["authors"] = Provenance.TAG.value
+    _fill_title_corroboration([book])
+
+    [f] = [f for f in book.findings if f.code == FindingCode.METADATA_CONFLICT]
+    assert f.detail.startswith('metadata title "')
+    assert (f.field, f.current, f.suggested, f.source) == (
+        "title", "Some Other Book", "At Risk", "title")
+
+
+def test_title_conflict_upgrades_a_stored_unstructured_finding_and_keeps_its_dismissal(tmp_path):
+    """A finding stored before findings carried structure has the same key as the one raised now, so
+    it is replaced in place: the fix becomes available and a dismissal of it still holds."""
+    from colophon.core.models import BookUnit, Finding, FindingCode, FindingSeverity, Provenance
+    from colophon.core.node_classify import _fill_title_corroboration
+
+    book = BookUnit.new(source_folder=tmp_path / "At Risk")
+    book.title, book.authors = "Some Other Book", ["Stella Rimington"]
+    book.provenance["authors"] = Provenance.TAG.value
+    legacy = Finding(code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+                     detail='metadata title "Some Other Book" vs folder "At Risk"')
+    book.findings = [legacy]
+    book.acknowledged_findings = [legacy.key]
+    _fill_title_corroboration([book])
+
+    assert len(book.findings) == 1
+    assert book.findings[0].suggested == "At Risk"
+    assert book.acknowledged_findings == [legacy.key]
+
+
+def test_title_conflict_from_filenames_offers_no_value(tmp_path):
+    """Only a folder-derived title is offered: the filename residual is lowercased word soup, and
+    the user chose "use the folder's value" as the one fix."""
+    from colophon.core.models import BookUnit, FindingCode, Provenance, SourceFile
+    from colophon.core.node_classify import _fill_title_corroboration
+
+    book = BookUnit.new(source_folder=tmp_path / "Stella Rimington")
+    book.title, book.authors = "Some Other Book", ["Stella Rimington"]
+    book.provenance["authors"] = Provenance.TAG.value
+    book.source_files = [SourceFile(path=tmp_path / "Stella Rimington" / f"At Risk {i:02}.mp3",
+                                    size=1, duration_seconds=1.0, ext="mp3") for i in (1, 2)]
+    _fill_title_corroboration([book])
+
+    [f] = [f for f in book.findings if f.code == FindingCode.METADATA_CONFLICT]
+    assert f.suggested is None and f.field is None
+
+
+def test_author_conflict_carries_the_field_and_the_folders_author(tmp_path):
+    from colophon.core.graph_classify import classify_graph
+    from colophon.core.models import EmbeddedTags, FindingCode, SourceFile
+    from colophon.core.node_classify import classify_nodes
+
+    root = tmp_path
+    folder = str(root / "Isaac Asimov")
+
+    def tagged(artist):
+        b = _book(folder, authors=[artist], prov="tag")
+        b.source_files = [SourceFile(path=Path(folder) / f"{artist}.opus", size=1,
+                                     duration_seconds=0.0, ext="opus", tags=EmbeddedTags(artist=artist))]
+        return b
+
+    dissent = tagged("Some Narrator")
+    g = _graph_with({folder: [*(tagged("Isaac Asimov") for _ in range(3)), dissent]}, root)
+    classify_graph(g, root=root)
+    classify_nodes(g, [bn.book for bn in g.books.values()], root=root, overrides={})
+
+    [f] = [f for f in dissent.findings if f.code == FindingCode.METADATA_CONFLICT
+           and f.detail.startswith("author:")]
+    assert f.detail == "author: tag 'Some Narrator' vs folder 'Isaac Asimov'"
+    assert (f.field, f.current, f.suggested, f.source) == (
+        "authors", "Some Narrator", "Isaac Asimov", "tag")
+
+
+def test_author_conflict_upgrades_a_stored_unstructured_finding(tmp_path):
+    from colophon.core.graph_classify import classify_graph
+    from colophon.core.models import EmbeddedTags, Finding, FindingCode, FindingSeverity, SourceFile
+    from colophon.core.node_classify import classify_nodes
+
+    root = tmp_path
+    folder = str(root / "Isaac Asimov")
+
+    def tagged(artist):
+        b = _book(folder, authors=[artist], prov="tag")
+        b.source_files = [SourceFile(path=Path(folder) / f"{artist}.opus", size=1,
+                                     duration_seconds=0.0, ext="opus", tags=EmbeddedTags(artist=artist))]
+        return b
+
+    dissent = tagged("Some Narrator")
+    legacy = Finding(code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+                     detail="author: tag 'Some Narrator' vs folder 'Isaac Asimov'")
+    dissent.findings = [legacy]
+    dissent.acknowledged_findings = [legacy.key]
+    g = _graph_with({folder: [*(tagged("Isaac Asimov") for _ in range(3)), dissent]}, root)
+    classify_graph(g, root=root)
+    classify_nodes(g, [bn.book for bn in g.books.values()], root=root, overrides={})
+
+    assert [f.suggested for f in dissent.findings] == ["Isaac Asimov"]
+    assert dissent.acknowledged_findings == [legacy.key]
+
+
+def test_fill_title_corroboration_offers_the_folder_title_an_abbreviation_stands_for(tmp_path):
+    """A ripper's abbreviation ('Slov Cd') raises the structured title finding whose fix is the
+    folder title it abbreviates, so the one-click 'Use' action applies."""
+    from colophon.core.models import BookUnit, FindingCode, Provenance
+    from colophon.core.node_classify import _fill_title_corroboration
+
+    b = BookUnit.new(source_folder=tmp_path / "EE Smith.-.Skylark Bk3.-.Skylark of Valeron")
+    b.title, b.authors = "Slov Cd", ["E. E. Smith"]
+    b.provenance["title"] = Provenance.TAG.value
+
+    _fill_title_corroboration([b])
+
+    (f,) = [f for f in b.findings if f.code == FindingCode.METADATA_CONFLICT]
+    assert (f.field, f.current, f.suggested) == ("title", "Slov Cd", "Skylark of Valeron")
+
+
+def test_a_title_conflict_raised_on_the_copy_reaches_the_stored_book():
+    # The controller re-derives on copies; without this sync a title that began contradicting its
+    # folder lost its score but never gained the finding, so the one-click fix never appeared.
+    from colophon.core.models import Finding, FindingCode, FindingSeverity
+    from colophon.core.node_classify import sync_derived_conflicts
+    stored = _book("/lib/EE Smith/Skylark of Valeron")
+    copy = stored.model_copy(deep=True)
+    conflict = Finding(code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+                       detail='metadata title "Slov Cd" vs folder "Skylark of Valeron"',
+                       field="title", current="Slov Cd", suggested="Skylark of Valeron", source="title")
+    copy.findings = [conflict]
+    sync_derived_conflicts(stored, copy)
+    assert stored.findings == [conflict]
+    stored.acknowledged_findings = [conflict.key]
+    sync_derived_conflicts(stored, stored.model_copy(update={"findings": []}))
+    assert stored.findings == [] and stored.acknowledged_findings == []   # retracted, dismissal too

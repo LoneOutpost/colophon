@@ -666,16 +666,17 @@ def classify_nodes(
     _fill_down(graph, books, evidenced, root=root, author_depth=ctx.author_depth,
                filename_template=filename_template)
     _fill_series_ramp(graph, books, root=root)
+    _fill_folder_name_conflict(graph, books, root=root)
     _fill_title_corroboration(books)
     _fill_identity_confidence(graph, books, root=root)
 
 
-def _nearest_series(graph: Graph, folder: Path, root: Path) -> DirectoryNode | None:
-    """The nearest ancestor (incl. `folder`) classified `series`, or None — walking to root."""
+def _nearest_kind(graph: Graph, folder: Path, root: Path, kind: str) -> DirectoryNode | None:
+    """The nearest ancestor (incl. `folder`) classified `kind`, or None — walking to root."""
     cur = folder
     while True:
         node = graph.directories.get(DirectoryNode.id_for(cur))
-        if node is not None and node.kind == "series":
+        if node is not None and node.kind == kind:
             return node
         if cur == root or root not in cur.parents:
             return None
@@ -686,15 +687,16 @@ def _fill_series_ramp(graph: Graph, books: list[BookUnit], *, root: Path) -> Non
     """For a book under a folder classified `series`, stamp series name + sequence when it has no
     stronger series. The sequence comes from the book's own folder's explicit book number
     ("(Series Book #N)" / "#N -"), falling back to the child-name affix ramp ("02 - Yendi") for a
-    plain numbered shelf. GRAPHING provenance; a tag/datafile/match/manual series is never touched.
-    Title affix-cleaning is NOT done here — the role-driven weak stage (`identify_weak`) owns the title."""
+    plain numbered shelf. GRAPHING provenance, or CONFIRMED_FOLDER when the user confirmed the series
+    folder; a tag/datafile/match/manual series is never touched. Title affix-cleaning is NOT done
+    here — the role-driven weak stage (`identify_weak`) owns the title."""
     from colophon.core.folder_title import parse_folder_title
     from colophon.core.metadata_quality import is_structural_marker
     from colophon.core.models import Provenance, SeriesRef
     from colophon.core.sequence_affix import parse_sequence_affix
-    fillable = WEAK_PROV | {Provenance.GRAPHING.value}
+    fillable = WEAK_PROV | {Provenance.GRAPHING.value, Provenance.CONFIRMED_FOLDER.value}
     for book in books:
-        node = _nearest_series(graph, book.source_folder, root)
+        node = _nearest_kind(graph, book.source_folder, root, "series")
         if node is None or not node.kind_value or is_structural_marker(node.kind_value):
             continue
         seq = parse_folder_title(book.source_folder.name).sequence
@@ -705,18 +707,89 @@ def _fill_series_ramp(graph: Graph, books: list[BookUnit], *, root: Path) -> Non
             continue
         if not book.series or book.provenance.get("series") in fillable:
             book.series = [SeriesRef(name=node.kind_value, sequence=seq)]
-            book.provenance["series"] = Provenance.GRAPHING.value
+            # A folder the user confirmed vouches for its series; an auto-classified one is inference.
+            book.provenance["series"] = (Provenance.CONFIRMED_FOLDER.value
+                                         if node.kind_source == "manual"
+                                         else Provenance.GRAPHING.value)
 
 
-def book_identity_confidence(book: BookUnit, graph: Graph, root: Path) -> float:
+def _is_folder_name_conflict(f) -> bool:
+    from colophon.core.guidance import FOLDER_NAME_CONFLICT_PREFIX
+    from colophon.core.models import FindingCode
+    return (f.code == FindingCode.METADATA_CONFLICT
+            and (f.detail or "").startswith(FOLDER_NAME_CONFLICT_PREFIX))
+
+
+def _fill_folder_name_conflict(graph: Graph, books: list[BookUnit], *, root: Path) -> None:
+    """Flag each book under an author folder whose own NAME shares nothing with the author value
+    elected for it, and retract the flag once that is no longer so.
+
+    The value is elected from the books' own evidence (tag consensus), so when a bulk tagger stamped
+    every file with one string ('Top 100 Sci-Fi Books' on a 'Neal Stephenson' folder) the folder, its
+    books and `_fill_down`'s tag-vs-folder check all agree with each other and nothing is raised. The
+    folder's name is the one independent witness left. A confirmed (manual) folder is the user's word
+    on its value and is never questioned; a soft scan root is a bucket path, not an author name.
+    Retraction takes the dismissal with it, same as `_fill_title_corroboration`: it settled a
+    disagreement that no longer exists and would otherwise pre-answer a different one later."""
+    from colophon.core.guidance import folder_name_conflict
+    from colophon.core.people import names_disagree
+    mine = _is_folder_name_conflict
+
+    for book in books:
+        node = _nearest_kind(graph, book.source_folder, root, "author")
+        want = None
+        if (node is not None and node.kind_source != "manual" and node.kind_value
+                and not (node.path == root and not node.kind_source)
+                and names_disagree(node.path.name, node.kind_value)):
+            want = folder_name_conflict(node.path.name, node.kind_value)
+        # Replaced whenever it differs, so a copy stored without the structure gains it; the
+        # dismissal survives unless the claim itself (the key) changed.
+        if any(mine(f) and f != want for f in book.findings):
+            stale = {f.key for f in book.findings if mine(f)} - ({want.key} if want else set())
+            book.findings = [f for f in book.findings if not mine(f)]
+            book.acknowledged_findings = [k for k in book.acknowledged_findings if k not in stale]
+        if want is not None and not any(mine(f) for f in book.findings):
+            book.findings.append(want)
+
+
+def _is_title_conflict(f) -> bool:
+    from colophon.core.guidance import TITLE_CONFLICT_PREFIX
+    from colophon.core.models import FindingCode
+    return (f.code == FindingCode.METADATA_CONFLICT
+            and (f.detail or "").startswith(TITLE_CONFLICT_PREFIX))
+
+
+def sync_derived_conflicts(book: BookUnit, rederived: BookUnit) -> None:
+    """Make `book` carry exactly `rederived`'s folder-name and title conflicts. The controller
+    classifies book COPIES and writes back only named fields, so a finding raised or retracted on the
+    copy is lost unless moved here: a title that started contradicting its folder showed a lower score
+    but no finding, and so no fix. Other findings are untouched."""
+    _sync_findings(book, rederived, _is_folder_name_conflict)
+    _sync_findings(book, rederived, _is_title_conflict)
+
+
+def _sync_findings(book: BookUnit, rederived: BookUnit, mine) -> None:
+    """Replace `book`'s findings matching `mine` with `rederived`'s. A removed finding takes its
+    dismissal with it."""
+    want = [f for f in rederived.findings if mine(f)]
+    if [f for f in book.findings if mine(f)] == want:
+        return
+    have = {f.key for f in book.findings if mine(f)}
+    removed = have - {f.key for f in want}
+    book.findings = [f for f in book.findings if not mine(f)] + [f.model_copy() for f in want]
+    book.acknowledged_findings = [k for k in book.acknowledged_findings if k not in removed]
+
+
+def book_identity_confidence(book: BookUnit, graph: Graph | None = None,
+                             root: Path | None = None) -> float:
     """A book's local-identification confidence (0-100): how much of the available evidence backs the
     committed identity, and how well that evidence agrees with itself. Pre-match, distinct from the
     post-match `confidence`.
 
     It does NOT claim correctness. A collection that is genuinely mislabeled cannot be detected from
     the data available, so evidence drawn entirely from the library's own labelling is capped — see
-    `core/confidence_axioms.py`, which owns the rules. `graph` and `root` are part of the derive-path
-    call contract and are no longer read here: the graph's contribution reaches the score through
+    `core/confidence_axioms.py`, which owns the rules. `graph` and `root` are optional: the derive path
+    still passes them, but they are no longer read here: the graph's contribution reaches the score through
     provenance instead (see the note below).
     """
     from colophon.core.confidence_axioms import ScoreCtx, score_identity
@@ -733,21 +806,87 @@ def book_identity_confidence(book: BookUnit, graph: Graph, root: Path) -> float:
 
 
 def _fill_title_corroboration(books: list[BookUnit]) -> None:
-    """Stamp each book's title-corroboration verdict and, on a contradiction, raise a passive
-    METADATA_CONFLICT finding. Mutates no identity field — this slice only scores and flags. Runs
-    last, once author/series/franchise are resolved, so the title residual subtracts a complete set
-    of known entities (title-as-residual)."""
+    """Stamp each book's title-corroboration verdict and keep its METADATA_CONFLICT finding in step
+    with it: raised on a contradiction, RETRACTED when the verdict no longer says so. Mutates no
+    identity field — this pass only scores and flags. Runs last, once author/series/franchise are
+    resolved, so the title residual subtracts a complete set of known entities (title-as-residual).
+
+    The retraction is the half that used to be missing. The verdict is recomputed on every derive,
+    so a finding that outlives its verdict accuses the book of a conflict its own stored verdict
+    denies — exactly what a user sees after fixing the title the finding complained about. The
+    acknowledgement goes with it: it settled a conflict that no longer exists, and keeping it would
+    silently pre-acknowledge the NEXT, different contradiction on this book.
+    """
+    from colophon.core.guidance import TITLE_CONFLICT_PREFIX
     from colophon.core.models import Finding, FindingCode, FindingSeverity
     from colophon.core.title_corroborate import book_title_verdict
+
+    def mine(f: Finding) -> bool:
+        return (f.code == FindingCode.METADATA_CONFLICT
+                and (f.detail or "").startswith(TITLE_CONFLICT_PREFIX))
+
     for book in books:
         tc = book_title_verdict(book)
         book.title_corroboration = tc.verdict
-        if tc.verdict == "contradict" and not any(
-            f.code == FindingCode.METADATA_CONFLICT for f in book.findings
-        ):
-            book.findings.append(Finding(
-                code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN, detail=tc.evidence,
-            ))
+        if tc.verdict == "contradict":
+            # Only a folder-derived title is offered as the fix: the filename residual is
+            # lowercased shared words, not a title to write back.
+            from_folder = tc.suggested_from == "folder"
+            raised = Finding(
+                code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
+                detail=tc.evidence,
+                field="title" if from_folder else None, current=book.title,
+                suggested=tc.suggested_title if from_folder else None, source="title",
+            )
+            if not any(mine(f) for f in book.findings):
+                book.findings.append(raised)
+            else:
+                # Same key, so a stored copy (possibly from before findings carried structure) is
+                # swapped for the fresh one in place and its dismissal still applies.
+                book.findings = [raised if f.key == raised.key else f for f in book.findings]
+        elif any(mine(f) for f in book.findings):
+            retracted = {f.key for f in book.findings if mine(f)}
+            book.findings = [f for f in book.findings if not mine(f)]
+            # Drop the dismissals that belonged to the retracted findings: they settled a conflict
+            # that no longer exists, and keeping them would pre-answer a future, different one.
+            # A LEGACY bare-code entry is left alone — it predates per-finding keys and still covers
+            # the other two checks that share this code, so removing it would un-dismiss theirs.
+            book.acknowledged_findings = [k for k in book.acknowledged_findings
+                                          if k not in retracted]
+
+
+def retract_author_conflict(book: BookUnit) -> None:
+    """Drop the book's author-vs-folder METADATA_CONFLICT and its dismissal. Called once a confirmed
+    author folder supplies the author: the confirmation is the user's answer to that conflict, so
+    it is settled, and a dismissal kept past it would pre-answer a future, different one. The other
+    METADATA_CONFLICT checks (title, album) are left alone."""
+    from colophon.core.guidance import AUTHOR_CONFLICT_PREFIX
+    from colophon.core.models import Finding, FindingCode
+
+    def mine(f: Finding) -> bool:
+        return (f.code == FindingCode.METADATA_CONFLICT
+                and (f.detail or "").startswith(AUTHOR_CONFLICT_PREFIX))
+
+    retracted = {f.key for f in book.findings if mine(f)}
+    if not retracted:
+        return
+    book.findings = [f for f in book.findings if not mine(f)]
+    book.acknowledged_findings = [k for k in book.acknowledged_findings if k not in retracted]
+
+
+def restore_author_conflict(book: BookUnit, rederived: BookUnit) -> None:
+    """The inverse of `retract_author_conflict`, for a withdrawn confirmation: copy `rederived`'s
+    author-vs-folder METADATA_CONFLICT back onto `book`, unacknowledged (the dismissal went with the
+    retraction). Only that finding moves; the rest of `book.findings` is left as it is."""
+    from colophon.core.guidance import AUTHOR_CONFLICT_PREFIX
+    from colophon.core.models import FindingCode
+
+    have = {f.key for f in book.findings}
+    for f in rederived.findings:
+        if (f.code == FindingCode.METADATA_CONFLICT
+                and (f.detail or "").startswith(AUTHOR_CONFLICT_PREFIX) and f.key not in have):
+            book.findings.append(f.model_copy())
+            book.acknowledged_findings = [k for k in book.acknowledged_findings if k != f.key]
 
 
 def _fill_identity_confidence(graph: Graph, books: list[BookUnit], *, root: Path) -> None:
@@ -766,6 +905,7 @@ def _fill_down(graph: Graph, books: list[BookUnit], evidenced: dict[str, bool], 
     author."""
     from colophon.core.author_evidence import _SETTLE_PROV, resolve_author
     from colophon.core.filename_parser import compile_template, parse_filename
+    from colophon.core.guidance import AUTHOR_CONFLICT_PREFIX
     from colophon.core.identity_tokens import leaf_folder_author
     from colophon.core.metadata_quality import author_junk
     from colophon.core.models import Finding, FindingCode, FindingSeverity, Provenance
@@ -816,11 +956,15 @@ def _fill_down(graph: Graph, books: list[BookUnit], evidenced: dict[str, bool], 
                 break
             cur = cur.parent
         chosen = next((n for n in seen if evidenced.get(n.id)), seen[0] if seen else None)
-        # A user-confirmed (manual) author folder is authoritative — assign verbatim, skip the ballot.
+        # A user-confirmed (manual) author folder vouches for its author: assign verbatim, skip the
+        # ballot. Stamped CONFIRMED_FOLDER, not MANUAL: MANUAL is settled (re-derives skip it, a
+        # re-cluster carries it), so a later reclassify of this folder would never reach the book.
         if chosen is not None and chosen.kind_source == "manual" and chosen.author:
-            if book.authors != [chosen.author]:
+            if (book.authors != [chosen.author]
+                    or book.provenance.get("authors") != Provenance.CONFIRMED_FOLDER.value):
                 book.authors = [chosen.author]
-                book.provenance["authors"] = Provenance.MANUAL.value
+                book.provenance["authors"] = Provenance.CONFIRMED_FOLDER.value
+            retract_author_conflict(book)
             continue
         # Structural author signals for the ballot (proper-cased so a shouting folder name is tidy).
         classified = (proper_case_if_shouting(chosen.author)
@@ -886,10 +1030,17 @@ def _fill_down(graph: Graph, books: list[BookUnit], evidenced: dict[str, bool], 
         disagree = bool(tag_people and folder_people) and not (
             tag_people <= folder_people or folder_people <= tag_people)
         if (tag_artist and classified and author_junk(tag_artist) == 0 and author_junk(classified) == 0
-                and disagree
-                and not any(f.code == FindingCode.METADATA_CONFLICT and (f.detail or "").startswith("author:")
-                            for f in book.findings)):
-            book.findings.append(Finding(
+                and disagree):
+            raised = Finding(
                 code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
                 detail=f"author: tag '{tag_artist}' vs folder '{classified}'",
-            ))
+                field="authors", current=tag_artist, suggested=classified, source="tag",
+            )
+            if not any(f.code == FindingCode.METADATA_CONFLICT
+                       and (f.detail or "").startswith(AUTHOR_CONFLICT_PREFIX)
+                       for f in book.findings):
+                book.findings.append(raised)
+            else:
+                # Same key: swap a stored copy (possibly from before findings carried structure)
+                # for the fresh one in place, so its dismissal still applies.
+                book.findings = [raised if f.key == raised.key else f for f in book.findings]

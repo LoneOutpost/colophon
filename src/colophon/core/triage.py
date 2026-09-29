@@ -3,24 +3,23 @@ findings). UI-agnostic so the Library page's facet filters are unit-testable wit
 
 from __future__ import annotations
 
-from colophon.core.models import BLOCKING_FINDINGS, SUPPRESSED_FINDINGS, BookState, BookUnit
+from colophon.core.confidence_axioms import CEIL_LOCAL
+from colophon.core.models import (
+    BLOCKING_FINDINGS,
+    BookState,
+    BookUnit,
+    active_findings,
+)
 
-# States that do NOT need a human: finished work, or a deliberate skip.
-_DONE_STATES = {BookState.READY, BookState.ORGANIZED, BookState.ENCODED, BookState.SKIPPED}
 # Provenances that mean "inferred, not asserted" — the identity is a guess.
 _WEAK_PROVENANCE = {"directory", "filename", "graphing"}
 # The ID-Trust facet tokens that mean "weakly inferred" — used to deep-filter the Library.
 WEAK_ID_TRUST_TIERS: frozenset[str] = frozenset(_WEAK_PROVENANCE)
 # The local provenance tiers (where a scanned value came from without an online match).
 # Anything non-empty outside this set is an external match provider.
-_LOCAL_PROVENANCE = {"tag", "datafile", "directory", "filename", "graphing", "manual"}
-_CONF_LOW = 40.0   # < this -> "low" (red); matches the badge color thresholds
-_CONF_HIGH = 75.0  # >= this -> "high" (green); the default ready threshold
-
-
-def needs_human(book: BookUnit) -> bool:
-    """A book that still needs attention — anything not finished or deliberately skipped."""
-    return book.state not in _DONE_STATES
+_LOCAL_PROVENANCE = {
+    "tag", "datafile", "directory", "filename", "graphing", "manual", "confirmed_folder",
+}
 
 
 # States that are safe to persist (tag/organize/encode) without a warning: source-verified/ready or
@@ -33,22 +32,20 @@ def is_ready_to_persist(book: BookUnit) -> bool:
     return book.manually_confirmed or book.state in _PERSIST_READY
 
 
-def effective_confidence(book: BookUnit) -> float:
-    """The confidence to rank and bucket a book by: its post-match verification score once matched,
-    else its pre-match local-identification confidence. `confidence` is only ever nonzero after a
-    source match or a manual confirmation, so it takes precedence when present; before that the graph
-    tells us how well we know the book locally."""
-    return book.confidence if book.confidence > 0 else book.identity_confidence
-
-
 def confidence_bucket(book: BookUnit) -> str:
-    """'low' (<40), 'mid' (40-74), or 'high' (>=75) — matching the confidence badge colors.
-    Buckets on the effective confidence, so a locally-identified but unmatched book reads by how
-    well the graph knows it, not as a flat 0."""
-    conf = effective_confidence(book)
-    if conf >= _CONF_HIGH:
+    """'high', 'mid' or 'low': how well backed the book's identity is. The badge colour, the
+    Confidence facet and the confidence sort all read this one band, so they cannot disagree.
+
+    'high' starts at the local ceiling, the most the library's own labelling can prove. A book there
+    is as corroborated as local evidence gets, and a match or a confirmation only lifts it further.
+    Judging a matched book against its own higher ceiling instead, or featuring the provider's match
+    score in place of identity, made applying an AGREEING match turn a green badge amber: on a real
+    library 9 of 12 matched books read lower after matching, when evidence had only been added.
+    """
+    good = CEIL_LOCAL * 100
+    if book.identity_confidence >= good:
         return "high"
-    if conf >= _CONF_LOW:
+    if book.identity_confidence >= 0.6 * good:
         return "mid"
     return "low"
 
@@ -112,10 +109,7 @@ def missing_fields(book: BookUnit) -> set[str]:
 def has_open_findings(book: BookUnit) -> bool:
     """True when the book has an unacknowledged, user-facing structural finding (retired findings
     like LOOSE_IN_AUTHOR do not count)."""
-    return any(
-        f.code not in book.acknowledged_findings and f.code not in SUPPRESSED_FINDINGS
-        for f in book.findings
-    )
+    return bool(active_findings(book))
 
 
 def has_blocking_error(book: BookUnit) -> bool:
@@ -137,10 +131,7 @@ def blocking_reason(book: BookUnit) -> str | None:
 
 
 # The "no constraint" facet selection. Copy with dict(FACET_DEFAULTS) before mutating.
-FACET_DEFAULTS = {
-    "state": [], "confidence": [], "id_trust": [], "missing": [], "findings": False, "errors": False,
-    "needs_work": False,
-}
+FACET_DEFAULTS = {"state": [], "confidence": [], "id_trust": [], "missing": []}
 
 
 def apply_facets(books: list[BookUnit], facets: dict) -> list[BookUnit]:
@@ -150,9 +141,6 @@ def apply_facets(books: list[BookUnit], facets: dict) -> list[BookUnit]:
     confidence = set(facets.get("confidence") or ())
     id_trust = set(facets.get("id_trust") or ())
     missing = set(facets.get("missing") or ())
-    findings = bool(facets.get("findings"))
-    errors = bool(facets.get("errors"))
-    needs_work = bool(facets.get("needs_work"))
 
     out: list[BookUnit] = []
     for b in books:
@@ -164,12 +152,6 @@ def apply_facets(books: list[BookUnit], facets: dict) -> list[BookUnit]:
             continue
         if missing and not (missing & missing_fields(b)):
             continue
-        if findings and not has_open_findings(b):
-            continue
-        if errors and not has_blocking_error(b):
-            continue
-        if needs_work and not needs_human(b):
-            continue
         out.append(b)
     return out
 
@@ -178,9 +160,9 @@ def sort_books(books: list[BookUnit], key: str) -> list[BookUnit]:
     """Order a book list. 'conf_asc' (worst first) / 'conf_desc' / 'title'; any other key
     (e.g. 'none') leaves the order unchanged. Confidence ties break by title."""
     if key == "conf_asc":
-        return sorted(books, key=lambda b: (effective_confidence(b), (b.title or "").casefold()))
+        return sorted(books, key=lambda b: (b.identity_confidence, (b.title or "").casefold()))
     if key == "conf_desc":
-        return sorted(books, key=lambda b: (-effective_confidence(b), (b.title or "").casefold()))
+        return sorted(books, key=lambda b: (-b.identity_confidence, (b.title or "").casefold()))
     if key == "title":
         return sorted(books, key=lambda b: (b.title or "").casefold())
     return list(books)

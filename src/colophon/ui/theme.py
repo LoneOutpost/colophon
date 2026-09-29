@@ -156,7 +156,30 @@ body.body--dark { color: #ece4d8; }
    below its content unless min-width is 0, and without this the right-pinned
    confidence/state badges get pushed off the (often narrow) list pane. */
 .book-row .q-item__section--main,
-.book-row .colophon-book-title { min-width: 0; }
+.book-row .colophon-book-title,
+.book-row .book-row-byline { min-width: 0; }
+/* Line 1 wraps instead of squeezing: the title keeps a readable minimum and the badges drop to the
+   next line when the pane is narrow. With no-wrap, an 862px window gave every title 0px while the
+   confidence/state badges kept their full width. Same for a queue group: the label keeps its width
+   and Review folder wraps under it. */
+.book-row .book-row-line1,
+.colophon-queue-group .queue-group-head { flex-wrap: wrap; row-gap: 4px; }
+.book-row .book-row-line1 > .colophon-book-title,
+.colophon-queue-group .queue-group-label { flex: 1 1 8rem; min-width: min(8rem, 100%); }
+/* A group label is a sentence ("2 books under Tom Clancy: tags name a different author"); two lines
+   keep the problem readable in a narrow pane where one line cut it off after the folder name. */
+.colophon-queue-group .queue-group-label.ellipsis {
+  white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+/* The checkbox and cover sections take Quasar's avatar minimum (56px) plus 16px padding each, sized
+   for a 40px avatar neither of them is. Sizing them to their content hands that width to the title. */
+.book-row .q-item__section--avatar { min-width: 0; padding-right: 8px; }
+/* A queue group header: one cause, not one book. Same rhythm as a book row, no card chrome; its
+   opened rows sit flush like any other list rows. */
+.colophon-queue-group > .q-expansion-item__container > .q-item { min-height: 48px; padding: 4px 8px; }
+.colophon-queue-group .nicegui-expansion-content { padding: 0; gap: 0; }
+/* Genre chips on line 3 give way (clip) before the duration and quality beside them do. */
+.book-row .colophon-tag-chip { min-width: 0; flex-shrink: 1; overflow: hidden; }
 /* Pin every scroll area's content to its container width. Quasar's scroll content is absolutely
    positioned with width:auto, so it sizes to MAX-CONTENT: one long unbroken string -- a folder
    path, a filename -- inflates the whole box, every sibling section stretches to match, and the
@@ -265,7 +288,21 @@ body.body--dark { color: #ece4d8; }
 /* AA helpers (#105): warm muted text, muted outline chips, dark filled-button ink
    text (the dark accent fails white-on-fill), and a viewport cap on every dialog. */
 .colophon-muted { color: var(--colophon-muted); }
-.colophon-chip { color: var(--colophon-muted); border-color: var(--colophon-border); }
+/* A provenance chip ("Folder", "Inferred") says where a value came from; it is not a warning. An
+   outline q-badge carries Quasar's `text-primary !important`, which NiceGUI puts in a cascade layer.
+   For !important the EARLIEST layer wins and unlayered rules lose to every layer, so an unlayered
+   override (even !important, even more specific) never applied and the chip rendered terracotta,
+   reading as an alert that never cleared. `theme` is the first layer NiceGUI declares. */
+@layer theme {
+  .q-badge.colophon-chip { color: var(--colophon-muted) !important; }
+}
+.colophon-chip { border-color: var(--colophon-border); }
+/* The Tree view's focused folder (arrived from a queue group): a tonal band inside the toolbar,
+   not a card (a card there would nest). */
+.colophon-focus {
+  border: 1px solid var(--colophon-border); border-radius: 8px;
+  background: var(--colophon-tag-bg); padding: 8px 12px;
+}
 /* Genre/tag chips on book rows: a quiet tonal pill (low-opacity terracotta fill +
    terracotta text) so the metadata recedes under the title and clears AA, replacing
    NiceGUI's loud solid-primary default (dark text on full terracotta = 4.0:1). */

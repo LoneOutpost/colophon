@@ -12,11 +12,9 @@ from colophon.core.triage import (
     FACET_DEFAULTS,
     apply_facets,
     confidence_bucket,
-    effective_confidence,
     has_open_findings,
     has_weak_identity,
     missing_fields,
-    needs_human,
     sort_books,
 )
 
@@ -28,38 +26,27 @@ def _book(**kw) -> BookUnit:
     return b
 
 
-def test_needs_human_excludes_done_and_skipped():
-    for s in (BookState.NEEDS_REVIEW, BookState.DETECTED, BookState.IDENTIFIED, BookState.FAILED):
-        assert needs_human(_book(state=s))
-    for s in (BookState.READY, BookState.ORGANIZED, BookState.ENCODED, BookState.SKIPPED):
-        assert not needs_human(_book(state=s))
+def test_confidence_bucket_reads_identity_against_the_local_ceiling():
+    # 'high' starts at 70, the most the library's own labelling can prove; 'mid' at 60% of it.
+    assert confidence_bucket(_book(identity_confidence=0.0)) == "low"
+    assert confidence_bucket(_book(identity_confidence=41.9)) == "low"
+    assert confidence_bucket(_book(identity_confidence=42.0)) == "mid"
+    assert confidence_bucket(_book(identity_confidence=69.9)) == "mid"
+    assert confidence_bucket(_book(identity_confidence=70.0)) == "high"
+    assert confidence_bucket(_book(identity_confidence=100.0)) == "high"
 
 
-def test_confidence_bucket():
-    assert confidence_bucket(_book(confidence=0.0)) == "low"
-    assert confidence_bucket(_book(confidence=39.9)) == "low"
-    assert confidence_bucket(_book(confidence=40.0)) == "mid"
-    assert confidence_bucket(_book(confidence=74.9)) == "mid"
-    assert confidence_bucket(_book(confidence=75.0)) == "high"
-    assert confidence_bucket(_book(confidence=100.0)) == "high"
+def test_a_poor_match_score_does_not_lower_the_bucket():
+    # Real case: The Mediterranean Caper, identity 95 of 95 once matched, provider fit 53. The match
+    # added evidence; featuring its fit score instead turned a well-backed book amber.
+    assert confidence_bucket(_book(confidence=53.0, identity_confidence=95.0)) == "high"
 
 
-def test_effective_confidence_prefers_match_then_identity():
-    # a matched book ranks by its match score
-    assert effective_confidence(_book(confidence=82.0, identity_confidence=40.0)) == 82.0
-    # unmatched (confidence 0): fall back to local-identification confidence
-    assert effective_confidence(_book(confidence=0.0, identity_confidence=90.0)) == 90.0
-    # neither: 0
-    assert effective_confidence(_book()) == 0.0
+def test_the_match_score_alone_never_lifts_the_bucket():
+    assert confidence_bucket(_book(confidence=90.0, identity_confidence=30.0)) == "low"
 
 
-def test_confidence_bucket_uses_identity_pre_match():
-    # unmatched but locally well-identified reads 'high', not a flat 'low'
-    assert confidence_bucket(_book(confidence=0.0, identity_confidence=90.0)) == "high"
-    assert confidence_bucket(_book(confidence=0.0, identity_confidence=30.0)) == "low"
-
-
-def test_sort_worst_first_ranks_by_effective_confidence():
+def test_sort_worst_first_ranks_by_identity_confidence():
     strong = _book(title="A", confidence=0.0, identity_confidence=90.0)
     weak = _book(title="B", confidence=0.0, identity_confidence=20.0)
     assert sort_books([strong, weak], "conf_asc") == [weak, strong]
@@ -126,17 +113,15 @@ def test_weak_identity_reason_precedence():
 
 
 def test_facet_defaults_are_no_constraint():
-    assert FACET_DEFAULTS == {"state": [], "confidence": [], "id_trust": [],
-                              "missing": [], "findings": False, "errors": False,
-                              "needs_work": False}
+    assert FACET_DEFAULTS == {"state": [], "confidence": [], "id_trust": [], "missing": []}
     books = [_book(confidence=10.0), _book(confidence=90.0)]
     assert apply_facets(books, dict(FACET_DEFAULTS)) == books  # nothing filtered
 
 
 def test_apply_facets_state_confidence_id_trust():
-    low_weak = _book(state=BookState.NEEDS_REVIEW, confidence=20.0,
+    low_weak = _book(state=BookState.NEEDS_REVIEW, identity_confidence=20.0,
                      provenance={"authors": "graphing"})
-    high_trusted = _book(state=BookState.READY, confidence=90.0,
+    high_trusted = _book(state=BookState.READY, identity_confidence=90.0,
                          provenance={"authors": "tag"})
     books = [low_weak, high_trusted]
     assert apply_facets(books, {**FACET_DEFAULTS, "confidence": ["low"]}) == [low_weak]
@@ -149,17 +134,12 @@ def test_apply_facets_state_confidence_id_trust():
     ) == [low_weak]
 
 
-def test_apply_facets_missing_and_findings():
+def test_apply_facets_missing():
     no_cover = _book(cover_path=None, cover_url=None, series=[SeriesRef(name="S")],
                      asin="A", narrators=["N"], publish_year=2020)
     has_cover = _book(cover_path=Path("/c.jpg"), series=[SeriesRef(name="S")],
                       asin="A", narrators=["N"], publish_year=2020)
     assert apply_facets([no_cover, has_cover], {**FACET_DEFAULTS, "missing": ["cover"]}) == [no_cover]
-
-    f = Finding(code=FindingCode.MIXED_WORKS, severity=FindingSeverity.ERROR, detail="x")
-    flagged = _book(findings=[f])
-    clean = _book()
-    assert apply_facets([flagged, clean], {**FACET_DEFAULTS, "findings": True}) == [flagged]
 
 
 def test_has_blocking_error():
@@ -187,18 +167,9 @@ def test_blocking_reason():
     assert "missing" in blocking_reason(_book(missing=True, findings=[empty])).lower()
 
 
-def test_apply_facets_errors_only():
-    from colophon.core.triage import has_blocking_error
-    empty = Finding(code=FindingCode.EMPTY_AUDIO, severity=FindingSeverity.ERROR, detail="corrupt")
-    blocked = _book(findings=[empty])
-    clean = _book()
-    assert has_blocking_error(blocked) and not has_blocking_error(clean)
-    assert apply_facets([blocked, clean], {**FACET_DEFAULTS, "errors": True}) == [blocked]
-
-
 def test_sort_books():
-    a = _book(confidence=20.0, title="B")
-    b = _book(confidence=80.0, title="A")
+    a = _book(identity_confidence=20.0, title="B")
+    b = _book(identity_confidence=80.0, title="A")
     assert sort_books([a, b], "conf_asc") == [a, b]
     assert sort_books([a, b], "conf_desc") == [b, a]
     assert sort_books([a, b], "title") == [b, a]
@@ -216,23 +187,8 @@ def test_is_ready_to_persist():
     assert not is_ready_to_persist(_book(state=BookState.DETECTED))
 
 
-def test_needs_work_facet_keeps_only_unfinished():
-    from pathlib import Path
-
-    from colophon.core.models import BookState, BookUnit
-    from colophon.core.triage import FACET_DEFAULTS, apply_facets
-
-    unfinished = BookUnit.new(source_folder=Path("/x/a"))
-    unfinished.state = BookState.NEEDS_REVIEW
-    done = BookUnit.new(source_folder=Path("/x/b"))
-    done.state = BookState.READY
-    books = [unfinished, done]
-
-    # Default: no constraint.
-    assert apply_facets(books, dict(FACET_DEFAULTS)) == books
-    assert "needs_work" in FACET_DEFAULTS and FACET_DEFAULTS["needs_work"] is False
-
-    # On: only the unfinished book survives.
-    facets = dict(FACET_DEFAULTS)
-    facets["needs_work"] = True
-    assert apply_facets(books, facets) == [unfinished]
+def test_a_confirmed_folder_author_is_not_weak():
+    from colophon.core.triage import has_weak_identity, weak_identity_reason
+    b = _book(provenance={"authors": "confirmed_folder"})
+    assert not has_weak_identity(b)
+    assert weak_identity_reason(b) is None

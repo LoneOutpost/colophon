@@ -30,11 +30,12 @@ from colophon.core.book_search import (
     parse_query,
 )
 from colophon.core.chapters import file_boundary_chapters
+from colophon.core.confidence_axioms import identity_ceiling
 from colophon.core.detail_pane import DetailPane, Pane
 from colophon.core.fields import EDITABLE_FIELDS, field_provenance, get_field
 from colophon.core.filename_parser import compile_template
 from colophon.core.graph_resolve import _name_key
-from colophon.core.guidance import FixAction
+from colophon.core.guidance import FOLDER_NAME_PHRASE, FixAction
 from colophon.core.models import BookState, BookUnit, FindingSeverity, Phase, PhaseState
 from colophon.core.normalize import FIELD_NORMALIZERS, NORMALIZABLE_FIELDS
 from colophon.core.perf import span
@@ -45,9 +46,9 @@ from colophon.core.triage import (
     WEAK_ID_TRUST_TIERS,
     apply_facets,
     blocking_reason,
+    confidence_bucket,
     has_blocking_error,
     has_open_findings,
-    needs_human,
     sort_books,
     weak_identity_reason,
 )
@@ -77,6 +78,7 @@ from colophon.ui.dialogs import (
 from colophon.ui.filter_input import filter_input
 from colophon.ui.graph_view import (
     combine_folder_dialog,
+    folder_tree_url,
     nodes_url_for_book,
     reclassify_folder_dialog,
 )
@@ -122,11 +124,19 @@ def _move_focus(ids: list[str], current: str | None, delta: int) -> str | None:
 # Short state label + Quasar color for the per-row state badge.
 _PAGE = 50  # book rows rendered per chunk; ~a viewport, the rest fill in on scroll
 _NAV_PAGE = 80  # navigator entity rows (author/series/franchise) rendered per chunk
+_FILES_PAGE = 50  # Details-pane file rows rendered per "Show more"; each row is ~25 elements
+# Queue group kind -> (icon, Quasar color) for its header in the Queue scope.
+_QUEUE_ICON: dict[str, tuple[str, str]] = {
+    "blocked": ("error", "negative"),
+    "unsure": ("help_outline", "warning"),
+    "finding": ("warning_amber", "warning"),
+    "weak": ("trending_down", "warning"),
+}
 
 _STATE_BADGE: dict[BookState, tuple[str, str]] = {
     BookState.DETECTED: ("Detected", "grey-6"),
     BookState.IDENTIFIED: ("Identified", "grey-6"),
-    BookState.NEEDS_REVIEW: ("Review", "warning"),
+    BookState.NEEDS_REVIEW: ("Unsure", "warning"),
     BookState.READY: ("Ready", "positive"),
     BookState.ENCODING: ("Encoding", "info"),
     BookState.ENCODED: ("Encoded", "info"),
@@ -147,7 +157,7 @@ _SEVERITY_BADGE: dict[FindingSeverity, tuple[str, str]] = {
 _STATE_FILTER_OPTIONS: dict[str, str] = {
     BookState.DETECTED.value: "Detected",
     BookState.IDENTIFIED.value: "Identified",
-    BookState.NEEDS_REVIEW.value: "Needs review",
+    BookState.NEEDS_REVIEW.value: "Unsure",
     BookState.READY.value: "Ready",
     BookState.ENCODING.value: "Encoding",
     BookState.ENCODED.value: "Encoded",
@@ -160,7 +170,7 @@ _STATE_FILTER_OPTIONS: dict[str, str] = {
 _STATUS_BADGES = [
     ("detected", "Detected", "grey-6"),
     ("identified", "Identified", "grey-7"),
-    ("needs_review", "Needs review", "warning"),
+    ("needs_review", "Unsure", "warning"),
     ("ready", "Ready", "positive"),
     ("organized", "Organized", "info"),
     ("failed", "Failed", "negative"),
@@ -183,30 +193,38 @@ def _confidence_color(value: float) -> str:
     return "negative"
 
 
-def _confidence_tooltip(book: BookUnit, threshold: float) -> str:
+def identity_badge(book: BookUnit) -> tuple[str, str, str]:
+    """The book's featured confidence as (label, colour, tooltip): its identity score, labelled with
+    the ceiling its class of evidence can reach (70 from the library's own labelling, 95 with a
+    source match, 100 once confirmed), because a bare number compares different scales.
+
+    Identity is featured before AND after a match. It already counts the match as evidence, so it
+    only rises when a source agrees; the provider's own match score measures something else (how
+    closely one returned record fits) and lives in the State tab. The colour is `confidence_bucket`,
+    shared with the Confidence facet and the sort.
+    """
+    score, ceiling = book.identity_confidence, identity_ceiling(book) * 100
+    colour = _BAND_COLOUR[confidence_bucket(book)]
+    of = f"{score:.0f} of a possible {ceiling:.0f}"
     if book.manually_confirmed:
-        return "Manually confirmed (100%). Use Recheck Confidence to recompute from sources."
-    return (
-        f"Match confidence 0-100: how strongly the metadata agrees with the sources. "
-        f"At or above {threshold:.0f} a book is auto-marked Ready."
-    )
+        verdict = f"{of}: you confirmed this book."
+    elif score >= ceiling:
+        verdict = (f"{of}: as far as this evidence goes. "
+                   "Match it against a source, or mark it ready, to settle it further.")
+    elif colour == "positive":
+        verdict = f"{of}: well backed, and a source match agrees."
+    elif colour == "warning":
+        verdict = f"{of}: some of the evidence is missing or disagrees."
+    else:
+        verdict = f"{of}: little of this identity is backed up."
+    # Tight separator: the badge sits beside the title in the dense list, and every character it
+    # takes is one the title loses to an ellipsis. The title is what the row exists to show.
+    return (f"{score:.0f}/{ceiling:.0f}", colour,
+            "How well the evidence (your folders, file tags, and any source match) supports this "
+            f"book's identity. {verdict}")
 
 
-_IDENTITY_TOOLTIP = (
-    "Identification confidence 0-100: how sure we are we've correctly identified this book from "
-    "your library's structure and file tags, before matching an online source."
-)
-
-
-def _primary_confidence(book: BookUnit, threshold: float) -> tuple[float, str, str]:
-    """The confidence to feature for a book: once a source match (or manual confirm) exists, the
-    match-verification score; otherwise the pre-match local-identification confidence. `confidence`
-    is only ever nonzero post-match, so its presence is what distinguishes the two. Returns
-    (value, badge color, tooltip)."""
-    if book.confidence > 0:
-        return (book.confidence, _confidence_color(book.confidence),
-                _confidence_tooltip(book, threshold))
-    return (book.identity_confidence, _confidence_color(book.identity_confidence), _IDENTITY_TOOLTIP)
+_BAND_COLOUR = {"high": "positive", "mid": "warning", "low": "negative"}
 
 
 def _state_badge(book: BookUnit) -> None:
@@ -359,7 +377,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     file_selection: dict[str, object] = {
         "book_id": None, "paths": set(), "filter": "", "last_clicked": None,
     }
-    # `scope` is the author/series/all/needs_id selection; `folder_filter` is an
+    # `scope` is the author/series/all/queue selection; `folder_filter` is an
     # orthogonal, persistent constraint set by browsing a folder. Both the Books
     # list and the navigator (author/series list) respect the folder filter, and
     # a scope selection refines within it.
@@ -370,10 +388,16 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         "book_id": None, "is_dirty": None, "save_pending": None, "save": None, "write": None,
     }
 
+    # The page's client, captured while the page is built. ui.run_javascript resolves the client
+    # through the current slot, which is the clicked element's: a handler that repaints the pane
+    # holding its own button (the navigator's Select all) deletes that slot mid-handler, and the
+    # call raised, leaving the selection made but the bulk editor never opened.
+    page_client = ui.context.client
+
     def _set_dirty(value: bool) -> None:
         """Mirror the editor's unsaved-changes state into the browser so the
         beforeunload guard (see the keyboard/unload block) can warn on navigation."""
-        ui.run_javascript(f"window.__colophon_dirty = {'true' if value else 'false'}")
+        page_client.run_javascript(f"window.__colophon_dirty = {'true' if value else 'false'}")
 
     def _clear_editor_state() -> None:
         editor_state.update(
@@ -411,7 +435,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     # Keyboard navigation: the focused book row and the live row elements + a
     # registry of widgets the shortcuts drive (the filter input).
     focus: dict[str, str | None] = {"id": None}
-    row_elements: dict[str, ui.item] = {}
+    # A book can show more than once (the Queue lists it under each of its causes), so every copy
+    # of a row and of its checkbox is kept: focus tints them all and a toggle updates them all.
+    row_elements: dict[str, list[ui.item]] = {}
+    row_checks: dict[str, list[ui.checkbox]] = {}
     refs: dict[str, object] = {"filter": None}
     view: dict[str, object] = {
         "multiselect": False, "group_by": "author",
@@ -423,12 +450,26 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     # render closure per entity; `el` is the ui.list() they render into.
     _nav_view: dict[str, object] = {"pending": [], "rendered": 0, "el": None}
     _list_footer: dict[str, object] = {"el": None}  # the "Showing X of Y" caption
+    # The Queue scope windows its entries (one per cause group) the same way; `pending` holds one
+    # zero-arg render closure per group. `entries` is what has rendered, in display order (for
+    # keyboard focus). `open` holds the keys of groups the user opened and `sig` the scope and
+    # filters they were opened under, so an action's repaint keeps them open and in place.
+    _queue_view: dict[str, object] = {
+        "pending": [], "rendered": 0, "entries": [], "open": set(), "sig": None,
+    }
     list_scroll = None                              # assigned at the layout site
     detail_scroll = None                            # the detail pane's scroll area (layout site)
     # The detail pane's tab and scroll offset persist across book navigation so cycling
     # books (arrow keys or clicking) stays on the same tab and, on At a Glance, holds the
     # scroll position instead of snapping back to Details at the top.
     _detail_view = {"tab": "details", "scroll": 0.0}
+    # How far the Files list is expanded, and for which book. Every file action rebuilds the pane
+    # through show_detail, so without this an action on row 120 would snap the list back to one
+    # page; opening a different book starts over at one page.
+    _files_view: dict[str, object] = {
+        "book_id": None, "shown": _FILES_PAGE, "siblings_shown": _FILES_PAGE,
+        "chapters_shown": _FILES_PAGE,
+    }
 
     _VIEW_KEY = "workspace_view"
 
@@ -484,10 +525,15 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     def _books_for_scope() -> list:
         tree = controller.library_tree()
         kind, key = scope["kind"], scope["key"]
-        if kind == "attention":
-            return controller.books_needing_attention()
-        if kind == "needs_id":
-            books = list(tree.needs_id)
+        if kind == "queue":
+            # A book can sit in more than one group (a finding and a weak match); list it once.
+            seen: dict[str, object] = {}
+            for g in controller.review_queue(list(tree.all_books)).groups:
+                for b in g.books:
+                    seen.setdefault(b.id, b)
+            books = list(seen.values())
+        elif kind == "check_matches":
+            books = controller.books_to_check_matches(list(tree.all_books))
         elif kind == "author":
             node = next((a for a in tree.authors if a.name == key), None)
             # dedup by id: a book in two of this author's series is filed under each
@@ -519,10 +565,74 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         return books
 
     def _visible_books() -> list:
-        """Scope ∧ folder ∧ text, then the active facets and the chosen sort."""
-        return sort_books(apply_facets(_scoped_books(), view["facets"]), view["sort"])
+        """Scope ∧ folder ∧ text, then the active facets and the chosen sort. Check matches keeps
+        the controller's worst-fit-first order: that order is the point of the lane."""
+        books = apply_facets(_scoped_books(), view["facets"])
+        return books if scope["kind"] == "check_matches" else sort_books(books, view["sort"])
+
+    def _queue_candidates() -> list:
+        """The books the Queue and Check matches are computed over: the library narrowed by the
+        folder filter, the text filter and the facets. The navigator counts and the Queue pane both
+        use it, so their numbers agree."""
+        conditions = parse_query(book_filter["text"])
+        books = [b for b in controller.library_tree().all_books
+                 if _in_folder(b) and _matches_filter(b, conditions)]
+        return apply_facets(books, view["facets"])
+
+    def _filters_active() -> bool:
+        return bool(book_filter["text"].strip() or folder_filter["path"]
+                    or any(view["facets"].values()))
 
     # --- attention pane (findings + guided actions) ---
+    def _acknowledge(b, key: str) -> None:
+        """Dismiss one finding and repaint every pane that shows it: the detail (the finding
+        itself), the row (its warning icon), the navigator (Queue) and the status bar.
+        The Details and At a Glance buttons each repainted a different subset, so the dismissed
+        finding stayed on screen until a refresh."""
+        controller.acknowledge_finding(b, key)
+        ui.notify("Acknowledged", type="info")
+        repaint(nav=True, list=True, status=True, detail_book_id=b.id)
+
+    async def _use_suggested(b, item, button) -> None:
+        """Fix a conflict finding with the folder's value: a manual, undoable edit of its field that
+        also settles the finding. Repaints what `_acknowledge` does, on the id the edit left it at.
+        The edit re-derives the book's folder, so it runs off the event loop behind a busy button."""
+        with busy(button):
+            try:
+                updated = await asyncio.to_thread(controller.apply_finding_suggestion, b, item.key)
+            except ValueError:
+                ui.notify("This conflict has no folder value to apply any more", type="warning")
+                return
+        field = "author" if item.field == "authors" else item.field
+        message = f'Set {field} to "{item.suggested}".'
+        if item.source and "tag" in item.source:
+            # The file still carries the tag the finding complained about until tags are written.
+            message += " Write tags to update the file."
+        ui.notify(message, type="positive")
+        repaint(nav=True, list=True, status=True, detail_book_id=updated.id)
+
+    async def _accept_folder_name(button, name: str, run, follow: BookUnit | None) -> None:
+        """Make an author folder take its own name as author (`run` does it). Every book under it
+        re-derives, so this runs off the event loop behind a busy button, and the detail pane
+        follows `follow`, the book it showed, to the id the re-derive left it at."""
+        with busy(button):
+            try:
+                await asyncio.to_thread(run)
+            except ValueError:
+                ui.notify("This book is no longer under an author folder", type="warning")
+                return
+            target = None
+            if follow is not None:
+                target = await asyncio.to_thread(controller.resolve_detail_target, follow)
+                target = target or follow.id
+        ui.notify(f'Set the folder "{name}" as the author for its books.', type="positive")
+        repaint(nav=True, list=True, status=True, detail_book_id=target)
+
+    async def _use_folder_name(b, item, button) -> None:
+        """The Attention fix for a folder-name conflict: the author folder above `b` takes its name."""
+        await _accept_folder_name(
+            button, item.suggested, lambda: controller.accept_folder_name_for(b), b)
+
     def render_attention_pane(book) -> None:
         items = attention_items(book, controller._active_findings(book))
         with ui.column().classes("w-full gap-2"):
@@ -533,12 +643,22 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     ui.label(item.detail)
                 ui.label(item.suggestion).classes("colophon-muted text-caption")
                 with ui.row().classes("gap-2"):
-                    if FixAction.ACKNOWLEDGE in item.actions and item.code is not None:
-                        def _ack(c=item.code, b=book) -> None:
-                            controller.acknowledge_finding(b, c)
-                            ui.notify("Acknowledged", type="info")
-                            repaint(nav=True, middle=True)
-                        ui.button("Acknowledge", on_click=_ack).props("flat color=primary")
+                    if FixAction.USE_SUGGESTED in item.actions and item.suggested:
+                        use_btn = ui.button(f'Use "{item.suggested}"', icon="done").props(
+                            "flat color=primary")
+                        use_btn.on_click(
+                            lambda i=item, b=book, btn=use_btn: _use_suggested(b, i, btn))
+                    if FixAction.USE_FOLDER_NAME in item.actions and item.suggested:
+                        name_btn = ui.button(f'Use folder name "{item.suggested}"',
+                                             icon="drive_file_rename_outline").props(
+                            "flat color=primary")
+                        name_btn.on_click(
+                            lambda i=item, b=book, btn=name_btn: _use_folder_name(b, i, btn))
+                    if FixAction.ACKNOWLEDGE in item.actions and item.key is not None:
+                        ui.button(
+                            "Acknowledge",
+                            on_click=lambda k=item.key, b=book: _acknowledge(b, k),
+                        ).props("flat color=primary")
                     if FixAction.DELETE in item.actions:
                         def _del(b=book) -> None:
                             _delete_book_items(b)
@@ -742,26 +862,44 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     if block_tip:
                         write_btn.tooltip(f"Can't persist — {block_tip}")
                     ui.space()
-                    ready_btn = ui.button(
-                        "Mark ready", icon="check",
-                        # Rebuild the detail panel too (not just the list) so the state badge flips to
-                        # Ready right away — otherwise the panel looks unchanged and the action seems
-                        # to do nothing. Matches how applying a match refreshes.
-                        on_click=lambda b=book: (
-                            controller.mark_ready(b), ui.notify("Marked ready"),
-                            refresh_list(), show_detail(b.id),
-                        ),
-                    ).props("flat")
-                    ready_btn.set_enabled(not blocked)
-                    if block_tip:
-                        ready_btn.tooltip(f"Can't mark ready — {block_tip}")
+                    # One readiness control, and its undo in the same place. A confirmed book offers
+                    # Recheck instead: it withdraws the confirmation and re-scores against sources.
+                    # Every repaint includes the navigator, whose Queue counts books by their open
+                    # findings; marking ready acknowledges them, so skipping the nav left a Ready
+                    # book counted in the Queue.
+                    if book.manually_confirmed:
+                        recheck_btn = ui.button("Recheck", icon="refresh").props("flat").tooltip(
+                            "Withdraw your confirmation and re-score this book against the sources"
+                        )
+
+                        async def _recheck(b=book) -> None:
+                            with busy(recheck_btn):
+                                await controller.recheck_confidence(b)
+                            ui.notify("Confirmation withdrawn; confidence rechecked")
+                            repaint(nav=True, list=True, status=True, detail_book_id=b.id)
+
+                        recheck_btn.on_click(single_flight(_recheck))
+                    else:
+                        def _mark_ready(b=book) -> None:
+                            settled = controller.mark_ready(b)
+                            ui.notify("Marked ready" + (
+                                f", and settled {settled} open finding{'s' if settled != 1 else ''}"
+                                if settled else ""))
+                            repaint(nav=True, list=True, status=True, detail_book_id=b.id)
+
+                        ready_btn = ui.button("Mark ready", icon="check", on_click=_mark_ready).props(
+                            "flat"
+                        ).tooltip("You've reviewed this book and it's right. Settles its open findings.")
+                        ready_btn.set_enabled(not blocked)
+                        if block_tip:
+                            ready_btn.tooltip(f"Can't mark ready — {block_tip}")
 
                 with ui.row().classes("w-full no-wrap items-start q-gutter-md"):
                     # Left aside: cover, status, location.
                     with ui.column().classes("items-center q-gutter-xs").style("width: 120px; flex: 0 0 120px"):
                         _render_cover(book, width=112, height=168, icon="text-h2")
-                        _cval, _ccolor, _ctip = _primary_confidence(book, controller.review_threshold())
-                        ui.badge(f"{_cval:.0f}").props(f"color={_ccolor}").tooltip(_ctip)
+                        _cval, _ccolor, _ctip = identity_badge(book)
+                        ui.badge(_cval).props(f"color={_ccolor}").tooltip(_ctip)
                         _state_badge(book)
                     # Main column: title, source path, tools, grouped fields.
                     with ui.column().classes("col q-gutter-none").style("min-width: 0"):
@@ -811,24 +949,6 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                                     ui.button("Matches", icon="travel_explore", on_click=lambda b=book: compare_dialog(controller, b, show_detail=show_detail, refresh_list=refresh_list)).props("flat dense no-caps").tooltip("Find and apply metadata matches")
                                     ui.button("Chapters", icon="toc", on_click=_fetch_clicked).props("flat dense no-caps").tooltip("Fetch chapters from Audible")
                                     ui.button("Cover", icon="image", on_click=lambda b=book: cover_dialog(controller, b, show_detail=show_detail)).props("flat dense no-caps").tooltip("Search or set the cover")
-                            with ui.element("div").classes("colophon-toolgroup"):
-                                ui.label("Confidence").classes("colophon-seccap")
-                                with ui.row().classes("q-gutter-xs"):
-                                    if book.manually_confirmed:
-                                        async def _recheck(b=book) -> None:
-                                            ui.notify("Rechecking confidence...")
-                                            await controller.recheck_confidence(b)
-                                            repaint(list=True, status=True, detail_book_id=b.id)
-                                        ui.button("Recheck Confidence", icon="refresh", on_click=_recheck).props(
-                                            "flat dense no-caps"
-                                        ).tooltip("Re-query sources and revert to the computed confidence")
-                                    else:
-                                        def _confirm(b=book) -> None:
-                                            controller.confirm_confidence(b)
-                                            repaint(list=True, status=True, detail_book_id=b.id)
-                                        ui.button("Manual Confirmation", icon="verified", on_click=_confirm).props(
-                                            "flat dense no-caps"
-                                        ).tooltip("Confirm this book and set its confidence to 100%")
                             with ui.element("div").classes("colophon-toolgroup"):
                                 ui.label("Clean up").classes("colophon-seccap")
                                 with ui.row().classes("q-gutter-xs"):
@@ -955,6 +1075,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     ui.label(f"Files ({len(book.source_files)})").classes("text-subtitle2")
 
                     all_paths = [sf.path for sf in book.source_files]
+                    # The selection is data, not rendered rows: it may hold files on pages not yet
+                    # shown. Drop any path the book no longer owns (renamed, excluded, deleted) so
+                    # the "N selected" count is the number Send to top/bottom will actually move.
+                    file_selection["paths"] &= set(all_paths)
 
                     def _file_matches(name: str) -> bool:
                         # Deliberately dumb: a plain case-insensitive substring match, not a
@@ -1034,120 +1158,166 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                             ).tooltip("Clear file selection")
 
                     players = []  # one audio container per row; only one preview plays at a time
+                    files = book.source_files
+                    if _files_view["book_id"] != book.id:
+                        _files_view.update(
+                            book_id=book.id, shown=_FILES_PAGE, siblings_shown=_FILES_PAGE,
+                            chapters_shown=_FILES_PAGE)
 
                     # An empty filter matches everything (so "Select matching" can act as a
-                    # select-all), but the match HIGHLIGHT must not: marking every row accent-left
-                    # when nothing is typed is pure noise, and it puts terracotta on the whole list
+                    # select-all), but the match HIGHLIGHT must not: marking every row when
+                    # nothing is typed is pure noise, and it puts terracotta on the whole list
                     # rather than the <=10% the design system allows.
                     highlighting = bool(str(file_selection["filter"]).strip())
-                    with ui.list().props("dense bordered").classes("w-full"):
-                        for idx, sf in enumerate(book.source_files):
-                            row_classes = []
-                            if highlighting and _file_matches(sf.path.name):
-                                row_classes.append("colophon-file-match")
-                            if sf.path in file_selection["paths"]:
-                                row_classes.append("colophon-file-selected")
-                            with ui.item().classes(" ".join(row_classes)):
-                                with ui.item_section().props("side"):
-                                    ui.checkbox(value=sf.path in file_selection["paths"]).props(
-                                        f'dense aria-label="Select {sf.path.name}"'
-                                    ).on(
-                                        "click", lambda e, p=sf.path: _on_file_click(e, p),
-                                        args=["shiftKey"],
-                                    )
-                                with ui.item_section():
-                                    ui.item_label(sf.path.name)
-                                    quality = format_file_quality(sf)
-                                    dur = _fmt_duration(sf.duration_seconds)
-                                    caption = f"{dur} · {quality}" if quality else dur
-                                    ui.item_label(caption).props("caption")
-                                    player = ui.element("div").classes("w-full")
-                                    players.append(player)
 
-                                    def _toggle_player(slot=player, bid=book.id, i=idx):
-                                        # Lazy + single-active: the <audio> element (and its
-                                        # request) only exists while a player is open. Clear
-                                        # every player first — removing an <audio> stops its
-                                        # playback — then open this one unless it was already
-                                        # open (so a second click on the same row toggles off).
-                                        was_open = bool(slot.default_slot.children)
-                                        for other in players:
-                                            other.clear()
-                                        if not was_open:
-                                            with slot:
-                                                ui.html(
-                                                    f'<audio controls autoplay preload="none" '
-                                                    f'style="width:100%;margin-top:8px" '
-                                                    f'src="/audio/{bid}/{i}"></audio>'
-                                                )
+                    def _move(p: Path, idx: int, delta: int) -> None:
+                        controller.move_file(book, p, delta)
+                        # A file moved past the last shown row would vanish from view; keep it.
+                        _files_view["shown"] = max(_files_view["shown"], idx + delta + 1)
+                        show_detail(book.id)
 
-                                with ui.item_section().props("side"):
-                                    with ui.row().classes("q-gutter-xs no-wrap"):
-                                        ui.button(icon="play_arrow", on_click=_toggle_player).props('flat dense round aria-label="Play the start of this file"').tooltip("Play the start of this file")
-                                        ui.button(icon="arrow_upward", on_click=lambda p=sf.path: (controller.move_file(book, p, -1), show_detail(book.id))).props('flat dense round aria-label="Move file up"').tooltip("Move file up").set_enabled(idx > 0)
-                                        ui.button(icon="arrow_downward", on_click=lambda p=sf.path: (controller.move_file(book, p, 1), show_detail(book.id))).props('flat dense round aria-label="Move file down"').tooltip("Move file down").set_enabled(idx < len(book.source_files) - 1)
-                                        def _delete_file(p=sf.path, b=book) -> None:
-                                            from colophon.ui.dialogs import confirm_delete_dialog
-                                            last = len(b.source_files) == 1
+                    def _delete_file(p: Path) -> None:
+                        from colophon.ui.dialogs import confirm_delete_dialog
+                        last = len(book.source_files) == 1
 
-                                            async def _run() -> None:
-                                                file_selection["paths"].discard(p)
-                                                result = await asyncio.to_thread(controller.delete_file, b, p)
-                                                if result.errors:
-                                                    ui.notify("; ".join(result.errors), type="warning")
-                                                else:
-                                                    ui.notify("Deleted from disk")
-                                                if result.book_removed:
-                                                    _clear_selection()
-                                                else:
-                                                    show_detail(b.id)
+                        async def _run() -> None:
+                            result = await asyncio.to_thread(controller.delete_file, book, p)
+                            if result.errors:
+                                ui.notify("; ".join(result.errors), type="warning")
+                            else:
+                                ui.notify("Deleted from disk")
+                            if result.book_removed:
+                                _clear_selection()
+                            else:
+                                show_detail(book.id)
 
-                                            confirm_delete_dialog([p], book_removed=last, on_confirm=_run)
+                        confirm_delete_dialog([p], book_removed=last, on_confirm=_run)
 
-                                        # Play and the two nudges stay inline: they are the frequent,
-                                        # safe, per-row actions. Rename, exclude and delete move behind
-                                        # one overflow menu, for two reasons. Six always-visible icons
-                                        # per row is the cramped-admin-panel shape PRODUCT.md names as
-                                        # an anti-reference: the icons out-weigh the filename, which is
-                                        # the one thing the row exists to show. And it kept two
-                                        # destructive actions one stray click from the safe ones.
-                                        # `ui.menu` is the app's existing overflow vocabulary — see the
-                                        # classify menu in graph_view.
-                                        more = ui.button(icon="more_vert").props(
-                                            'flat dense round aria-label="More actions for this file"')
-                                        more.tooltip("More actions")
-                                        with more, ui.menu():
-                                            ui.menu_item(
-                                                "Move or rename…",
-                                                lambda p=sf.path: move_rename_dialog(
-                                                    controller, book, p, show_detail=show_detail,
-                                                    clear_selection=_clear_selection))
-                                            ui.separator()
-                                            ui.menu_item(
-                                                "Exclude from this book",
-                                                lambda p=sf.path: (file_selection["paths"].discard(p),
-                                                                   controller.exclude_file(book, p),
-                                                                   ui.notify("Excluded"),
-                                                                   show_detail(book.id)))
-                                            ui.menu_item("Delete from disk…", _delete_file)
+                    def _file_menu(p: Path) -> None:
+                        # Rename, exclude and delete sit behind one overflow menu. Six
+                        # always-visible icons per row is the cramped-admin-panel shape PRODUCT.md
+                        # names as an anti-reference (the icons out-weigh the filename, the one
+                        # thing the row exists to show), and it kept two destructive actions one
+                        # stray click from the safe ones.
+                        ui.menu_item(
+                            "Move or rename…",
+                            lambda: move_rename_dialog(
+                                controller, book, p, show_detail=show_detail,
+                                clear_selection=_clear_selection))
+                        ui.separator()
+                        ui.menu_item(
+                            "Exclude from this book",
+                            lambda: (controller.exclude_file(book, p), ui.notify("Excluded"),
+                                     show_detail(book.id)))
+                        ui.menu_item("Delete from disk…", lambda: _delete_file(p))
 
+                    def _file_row(idx: int, sf) -> None:
+                        row_classes = ["colophon-file-row"]
+                        if highlighting and _file_matches(sf.path.name):
+                            row_classes.append("colophon-file-match")
+                        if sf.path in file_selection["paths"]:
+                            row_classes.append("colophon-file-selected")
+                        with ui.item().classes(" ".join(row_classes)):
+                            with ui.item_section().props("side"):
+                                ui.checkbox(value=sf.path in file_selection["paths"]).props(
+                                    f'dense aria-label="Select {sf.path.name}"'
+                                ).on(
+                                    "click", lambda e, p=sf.path: _on_file_click(e, p),
+                                    args=["shiftKey"],
+                                )
+                            with ui.item_section():
+                                ui.item_label(sf.path.name)
+                                quality = format_file_quality(sf)
+                                dur = _fmt_duration(sf.duration_seconds)
+                                caption = f"{dur} · {quality}" if quality else dur
+                                ui.item_label(caption).props("caption")
+                                player = ui.element("div").classes("w-full")
+                                players.append(player)
+
+                                def _toggle_player(slot=player, bid=book.id, i=idx):
+                                    # Lazy + single-active: the <audio> element (and its
+                                    # request) only exists while a player is open. Clear
+                                    # every player first — removing an <audio> stops its
+                                    # playback — then open this one unless it was already
+                                    # open (so a second click on the same row toggles off).
+                                    was_open = bool(slot.default_slot.children)
+                                    for other in players:
+                                        other.clear()
+                                    if not was_open:
+                                        with slot:
+                                            ui.html(
+                                                f'<audio controls autoplay preload="none" '
+                                                f'style="width:100%;margin-top:8px" '
+                                                f'src="/audio/{bid}/{i}"></audio>'
+                                            )
+
+                            # Play and the two nudges stay inline: they are the frequent, safe,
+                            # per-row actions. The rest live in the overflow menu.
+                            with ui.item_section().props("side"):
+                                with ui.row().classes("q-gutter-xs no-wrap"):
+                                    ui.button(icon="play_arrow", on_click=_toggle_player).props('flat dense round aria-label="Play the start of this file"').tooltip("Play the start of this file")
+                                    ui.button(icon="arrow_upward", on_click=lambda p=sf.path, i=idx: _move(p, i, -1)).props('flat dense round aria-label="Move file up"').tooltip("Move file up").set_enabled(idx > 0)
+                                    ui.button(icon="arrow_downward", on_click=lambda p=sf.path, i=idx: _move(p, i, 1)).props('flat dense round aria-label="Move file down"').tooltip("Move file down").set_enabled(idx < len(files) - 1)
+                                    more = ui.button(icon="more_vert").props(
+                                        'flat dense round aria-label="More actions for this file"')
+                                    more.tooltip("More actions")
+                                    with more, ui.menu():
+                                        _file_menu(sf.path)
+
+                    def _paged_list(count: int, row, key: str, noun: str,
+                                    props: str = "dense bordered") -> None:
+                        """Render `count` rows through `row(i)` a page at a time: the first
+                        `_files_view[key]`, then a "Show N more" that appends in place, so the
+                        pane is never rebuilt just to see further down."""
+                        rows_el = ui.list().props(props).classes("w-full")
+                        footer = ui.row().classes("items-center q-gutter-sm")
+                        rendered = {"n": 0}
+
+                        def _render(upto: int) -> None:
+                            end = min(upto, count)
+                            with rows_el:
+                                for i in range(rendered["n"], end):
+                                    row(i)
+                            rendered["n"] = end
+                            _files_view[key] = max(_files_view[key], end)
+                            footer.clear()
+                            remaining = count - end
+                            if remaining:
+                                with footer:
+                                    ui.label(f"Showing {end} of {count} {noun}").classes(
+                                        "colophon-muted text-caption")
+                                    ui.button(
+                                        f"Show {min(_FILES_PAGE, remaining)} more",
+                                        on_click=lambda: _render(rendered["n"] + _FILES_PAGE),
+                                    ).props("flat dense no-caps")
+
+                        _render(_files_view[key])
+
+                    # Paged: a file row carries ~25 elements, so a 1,000-file book built eagerly
+                    # blocks the event loop long enough for NiceGUI to drop the page.
+                    _paged_list(len(files), lambda i: _file_row(i, files[i]), "shown", "files")
+
+                    # A multi-book folder lists every sibling book's files here, so it pages too.
                     siblings = controller.folder_sibling_files(book)
+
+                    def _sibling_row(i: int) -> None:
+                        sib_path, owner = siblings[i]
+                        with ui.item().classes("colophon-sibling-row"):
+                            with ui.item_section():
+                                ui.item_label(sib_path.name)
+                                ui.item_label(f"in {owner.title or owner.source_folder.name}").props("caption")
+                            with ui.item_section().props("side"):
+                                async def _reassign(p=sib_path) -> None:
+                                    target = await asyncio.to_thread(controller.reassign_file, book, p)
+                                    ui.notify("Added to this book")
+                                    show_detail(target.id)
+                                ui.button(
+                                    icon="playlist_add", on_click=_reassign,
+                                ).props('flat dense round color=primary aria-label="Add to this book"').tooltip("Add this file to this book")
+
                     if siblings:
                         ui.label("Other files in this folder").classes("text-subtitle2 q-mt-sm")
-                        with ui.list().props("dense bordered").classes("w-full"):
-                            for sib_path, owner in siblings:
-                                with ui.item():
-                                    with ui.item_section():
-                                        ui.item_label(sib_path.name)
-                                        ui.item_label(f"in {owner.title or owner.source_folder.name}").props("caption")
-                                    with ui.item_section().props("side"):
-                                        async def _reassign(p=sib_path) -> None:
-                                            target = await asyncio.to_thread(controller.reassign_file, book, p)
-                                            ui.notify("Added to this book")
-                                            show_detail(target.id)
-                                        ui.button(
-                                            icon="playlist_add", on_click=_reassign,
-                                        ).props('flat dense round color=primary aria-label="Add to this book"').tooltip("Add this file to this book")
+                        _paged_list(len(siblings), _sibling_row, "siblings_shown", "files")
 
                     # chapters: applied named chapters (book.chapters) or file-boundary default
                     applied = bool(book.chapters)
@@ -1173,16 +1343,21 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                                 "Reset to file boundaries", icon="restart_alt",
                                 on_click=lambda b=book: (controller.reset_chapters(b), show_detail(b.id)),
                             ).props("flat dense no-caps")
-                    with ui.list().props("dense").classes("w-full"):
-                        for n, ch in enumerate(chapters, start=1):
-                            with ui.item():
-                                with ui.item_section():
-                                    ui.item_label(f"{n}. {ch.title}")
-                                with ui.item_section().props("side"):
-                                    _t = ch.start_ms // 1000
-                                    ui.item_label(
-                                        f"{_t // 3600}:{(_t % 3600) // 60:02d}:{_t % 60:02d}"
-                                    ).props("caption")
+                    # Without named chapters there is one per file, so this pages like the Files
+                    # list. The rows are display-only; Edit hands the dialog every chapter.
+                    def _chapter_row(i: int) -> None:
+                        ch = chapters[i]
+                        with ui.item().classes("colophon-chapter-row"):
+                            with ui.item_section():
+                                ui.item_label(f"{i + 1}. {ch.title}")
+                            with ui.item_section().props("side"):
+                                _t = ch.start_ms // 1000
+                                ui.item_label(
+                                    f"{_t // 3600}:{(_t % 3600) // 60:02d}:{_t % 60:02d}"
+                                ).props("caption")
+
+                    _paged_list(len(chapters), _chapter_row, "chapters_shown", "chapters",
+                                props="dense")
 
             with ui.tabs().props("dense no-caps").classes("w-full") as _tabs:
                 ui.tab("details", label="Details", icon="edit")
@@ -1235,12 +1410,12 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         files=lambda: _tabs.set_value("details"),
                         matches=lambda b=book: compare_dialog(
                             controller, b, show_detail=show_detail, refresh_list=refresh_list),
-                        acknowledge=lambda code, b=book: (
-                            controller.acknowledge_finding(b, code), refresh_list(),
-                            show_detail(b.id)),
+                        acknowledge=lambda key, b=book: _acknowledge(b, key),
                         delete=lambda b=book: _delete_book_items(b),
                         rerun_phase=_rerun_one,
                         fix_extension=_fix_extension,
+                        use_suggested=lambda item, btn, b=book: _use_suggested(b, item, btn),
+                        use_folder_name=lambda item, btn, b=book: _use_folder_name(b, item, btn),
                     )
                     state_panel.render(controller, book, actions=_attn)
 
@@ -1535,55 +1710,58 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         if btn is not None:
             btn.set_text("Deselect visible" if _any_visible_selected() else "Deselect all")
 
+    _syncing = {"on": False}
+
     def _toggle_book(book_id: str, on: bool) -> None:
+        if _syncing["on"]:
+            return  # a copy of this row's checkbox being brought in line, not a user toggle
         if on:
             selected_ids.add(book_id)
         else:
             selected_ids.discard(book_id)
+        _syncing["on"] = True
+        try:
+            for check in row_checks.get(book_id, []):
+                if check.value != on:
+                    check.set_value(on)
+        finally:
+            _syncing["on"] = False
         refresh_nav()  # keep navigator node checkboxes in sync
         refresh_status()
         _update_count()
         _after_select()
         _persist_view()
 
-    def _build_row(book) -> None:
+    def _build_row(book, note: str | None = None) -> None:
+        # `note` (the Queue's reason for a lone book) renders as a caption under the byline.
         # Every book is always individually selectable. The leading checkbox
         # toggles selection; clicking the title section opens the detail view.
         # Rows are keyboard-navigable; the focused row is tinted.
         item = ui.item().classes("book-row")
-        row_elements[book.id] = item
+        row_elements.setdefault(book.id, []).append(item)
         if book.id == focus["id"]:
             item.classes("book-row-focused")
         with item:
             with ui.item_section().props("avatar"):
-                ui.checkbox(
+                row_checks.setdefault(book.id, []).append(ui.checkbox(
                     value=book.id in selected_ids,
                     on_change=lambda e, bid=book.id: _toggle_book(bid, e.value),
-                ).props("dense")
+                ).props("dense"))
             with ui.item_section().props("avatar"):
                 _render_cover(book, width=36, height=54, thumb=True)
             with ui.item_section().classes("cursor-pointer").on(
                 "click", lambda bid=book.id: _set_focus(bid)
             ):
-                # Line 1: title (ellipsized) with confidence + state badges
-                # pinned right, so the badges never clip on a narrow pane.
-                with ui.row().classes("items-center w-full no-wrap q-gutter-xs"):
+                # Line 1 is the title and only the judgements about it (confidence, state,
+                # alerts). Duration and quality used to share it and never shrink, so at the default
+                # pane width the title collapsed to 0px while "9h 34m" wrapped over two lines: every
+                # row showed its bitrate and not its name.
+                with ui.row().classes("items-center w-full q-gutter-xs book-row-line1"):
                     ui.label(book.title or "(untitled)").classes(
                         "colophon-book-title col ellipsis"
-                    )
-                    total = sum(sf.duration_seconds for sf in book.source_files)
-                    if book.source_files:
-                        ui.label(_fmt_duration(total)).classes(
-                            "text-caption colophon-muted colophon-mono"
-                        )
-                    quality = book_quality_summary(book.source_files)
-                    if quality:
-                        _qcls = "text-warning" if quality == "Mixed quality" else "colophon-muted"
-                        ui.label(quality).classes(f"text-caption {_qcls} colophon-mono").tooltip(
-                            "Audio quality across this book's files"
-                        )
-                    _cval, _ccolor, _ctip = _primary_confidence(book, controller.review_threshold())
-                    ui.badge(f"{_cval:.0f}").props(f"color={_ccolor}").tooltip(_ctip)
+                    ).tooltip(book.title or "(untitled)")
+                    _cval, _ccolor, _ctip = identity_badge(book)
+                    ui.badge(_cval).props(f"color={_ccolor}").tooltip(_ctip)
                     _state_badge(book)
                     if has_blocking_error(book):
                         # A hard error: files missing or corrupt/unreadable. Persisted actions are
@@ -1593,24 +1771,40 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         ).tooltip(blocking_reason(book) or "Blocking problem")
                     if has_open_findings(book):
                         ui.icon("warning_amber", size="1.125rem").classes("text-warning").tooltip(
-                            "Needs attention — see At a Glance"
+                            "In your queue: see At a Glance"
                         )
                 series = book.series[0].name if book.series else ""
                 author = ", ".join(book.authors) or "unknown author"
                 line2 = f"{author} · {series}" if series else author
-                reason = weak_identity_reason(book)
-                if reason is None:
-                    ui.item_label(line2).props("caption")
-                else:
-                    field, prov = reason
-                    with ui.row().classes("items-center no-wrap q-gutter-xs"):
-                        ui.item_label(line2).props("caption")
+                # A confirmed book has been settled by a person, so where its author came from is no
+                # longer a question worth a chip on every row.
+                reason = None if book.manually_confirmed else weak_identity_reason(book)
+                with ui.row().classes("items-center w-full no-wrap q-gutter-xs"):
+                    ui.item_label(line2).props("caption").classes("col ellipsis book-row-byline")
+                    if reason is not None:
+                        field, prov = reason
                         ui.badge(controller.source_label(prov)).props("outline").classes(
                             "colophon-chip"
                         ).tooltip(f"{field.capitalize()}: {controller.source_tooltip(prov)}")
+                if note:
+                    # Muted, not text-warning: the warning hue misses AA as text on the dark surface.
+                    ui.label(note).classes("text-caption colophon-muted ellipsis").tooltip(note)
+                # Line 3: the file facts, then genre/tag chips. Kept on one line, never wrapped.
+                total = sum(sf.duration_seconds for sf in book.source_files)
+                quality = book_quality_summary(book.source_files)
                 chip_labels = book.genres + book.tags
-                if chip_labels:
-                    with ui.row().classes("items-center no-wrap q-gutter-xs q-mt-none"):
+                if book.source_files or quality or chip_labels:
+                    with ui.row().classes("items-center w-full no-wrap q-gutter-xs q-mt-none"):
+                        if book.source_files:
+                            ui.label(_fmt_duration(total)).classes(
+                                "text-caption colophon-muted colophon-mono text-no-wrap"
+                            )
+                        if quality:
+                            _qcls = ("text-warning" if quality == "Mixed quality"
+                                     else "colophon-muted")
+                            ui.label(quality).classes(
+                                f"text-caption {_qcls} colophon-mono text-no-wrap"
+                            ).tooltip("Audio quality across this book's files")
                         for label in chip_labels[:3]:
                             ui.chip(label, color=None).props(
                                 "dense square size=sm clickable"
@@ -1658,8 +1852,12 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             _render_more()
 
     def _on_list_scroll(e) -> None:
-        if e.vertical_percentage > 0.85 and _list_view["rendered"] < len(_list_view["books"]):
+        if e.vertical_percentage <= 0.85:
+            return
+        if _list_view["rendered"] < len(_list_view["books"]):
             _render_more()
+        elif _queue_view["rendered"] < len(_queue_view["pending"]):
+            _render_queue_more()
 
     def _on_detail_scroll(e) -> None:
         # Remember where the detail pane is scrolled so book navigation can restore it.
@@ -1687,11 +1885,18 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     def _refresh_list() -> None:
         list_container.clear()
         row_elements.clear()
+        row_checks.clear()
+        was_rendered = _queue_view["rendered"]
+        _queue_view.update(pending=[], rendered=0, entries=[])
         if not controller.library_tree_warm():
             with list_container:
                 skeleton_rows(8)
             _ensure_warm()
             return
+        if scope["kind"] == "queue":
+            _render_queue(was_rendered)
+            return
+        _queue_view.update(open=set(), sig=None)
         books = _visible_books()
         _list_view["books"] = books
         _list_view["rendered"] = 0
@@ -1722,23 +1927,159 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         if list_scroll is not None:
             list_scroll.scroll_to(percent=0.0)
 
+    def _render_queue(was_rendered: int = 0) -> None:
+        """The Queue scope: cause groups, not books. A lone book with its own cause is a normal row
+        with the reason under its byline; any other group is a collapsed header that lists its
+        books as normal rows when opened, so bulk selection works on a cause's books as it does
+        anywhere else. A folder cause offers Review folder (the Tree view focused on it).
+
+        A repaint under the same scope and filters (an action: Space, Mark ready, Match) keeps the
+        open groups open, as many groups rendered and the scroll where it was; a new scope or filter
+        starts closed at the top."""
+        queue = controller.review_queue(_queue_candidates())
+        sig = (scope["key"], str(folder_filter["path"]), book_filter["text"], repr(view["facets"]))
+        same_view = sig == _queue_view["sig"]
+        if not same_view:
+            _queue_view.update(open=set(), sig=sig)
+            was_rendered = 0
+        # Distinct queued books, for the selection helpers. rendered == len keeps the book-row
+        # windowing (_render_more, _ensure_rendered, the scroll handler) out of queue mode; the
+        # queue windows its own entries below.
+        _list_view["books"] = list({b.id: b for g in queue.groups for b in g.books}.values())
+        _list_view["rendered"] = len(_list_view["books"])
+        _sync_deselect_btn()
+        with list_container:
+            if not queue.groups:
+                if _filters_active():
+                    with empty_state(
+                        "search_off", "No queued books match your filters",
+                        "Clear the filters to see the whole queue.",
+                    ):
+                        pass
+                else:
+                    with empty_state(
+                        "task_alt", "Nothing needs you",
+                        "Every book is settled or waiting on a bulk step: Match, then Persist.",
+                    ):
+                        pass
+                _list_el["el"] = None
+                _list_footer["el"] = None
+                return
+            _list_el["el"] = ui.list().props("separator dense").classes("w-full")
+            _list_footer["el"] = ui.label().classes("text-caption colophon-muted q-pa-sm")
+        _queue_view["pending"] = [lambda g=g: _render_queue_group(g) for g in queue.groups]
+        _render_queue_more(upto=was_rendered)
+        if not same_view and list_scroll is not None:
+            list_scroll.scroll_to(percent=0.0)
+
+    def _render_queue_more(upto: int = 0) -> None:
+        pending = _queue_view["pending"]
+        start = _queue_view["rendered"]
+        end = min(max(start + _PAGE, upto), len(pending))
+        if start >= end or _list_el["el"] is None:
+            return
+        with _list_el["el"]:
+            for render in pending[start:end]:
+                render()
+        _queue_view["rendered"] = end
+        footer = _list_footer["el"]
+        if footer is not None:
+            footer.set_text(f"Showing {end} of {len(pending)} causes; scroll for more")
+            footer.set_visibility(end < len(pending))
+
+    async def _use_group_folder_name(path: Path, button) -> None:
+        """The queue group's fix for a folder-name conflict. The open book, if any, may sit under
+        the folder, so the detail pane follows it through the re-derive."""
+        opened = detail_pane.current().book_id
+        follow = controller.get_book(opened) if opened else None
+        await _accept_folder_name(
+            button, path.name, lambda: controller.accept_folder_name(path), follow)
+
+    def _render_queue_group(group) -> None:
+        if group.cause.kind == "book" and len(group.books) == 1:
+            _queue_view["entries"].append((group, None))
+            _build_row(group.books[0], note=group.phrase)
+            return
+        key = (group.kind, group.phrase, group.cause)
+        _queue_view["entries"].append((group, key))
+        is_open = key in _queue_view["open"]
+        icon, color = _QUEUE_ICON[group.kind]
+        exp = ui.expansion(value=is_open).classes("w-full colophon-queue-group")
+        with exp.add_slot("header"), ui.row().classes("items-center w-full q-gutter-sm queue-group-head"):
+            ui.icon(icon, color=color, size="1.25rem")
+            ui.label(group.label).classes("col ellipsis queue-group-label").tooltip(group.label)
+            if group.cause.kind == "folder":
+                path = group.cause.path
+                # click.stop: opening the Tree must not also toggle the group.
+                ui.button("Review folder", icon="account_tree").props(
+                    f'flat dense no-caps aria-label="Review folder {path.name}"'
+                ).on(
+                    "click.stop", lambda p=path: ui.navigate.to(folder_tree_url(p))
+                ).tooltip(str(path))
+                if group.phrase == FOLDER_NAME_PHRASE:
+                    name_btn = ui.button(f'Use "{path.name}"', icon="drive_file_rename_outline")
+                    name_btn.props(f'flat dense no-caps aria-label="Use the folder name '
+                                   f'{path.name} as the author"')
+                    name_btn.on("click.stop", lambda p=path, btn=name_btn: _use_group_folder_name(p, btn))
+                    name_btn.tooltip("Make the folder's name the author of every book under it")
+        # A group's rows are built on first open, not up front: a big folder cause can hold
+        # hundreds of books, and every collapsed row would still cost its DOM.
+        built = {"done": False}
+
+        def _fill() -> None:
+            if built["done"]:
+                return
+            built["done"] = True
+            with exp, ui.list().props("separator dense").classes("w-full"):
+                for b in group.books:
+                    _build_row(b)
+
+        def _toggled(e) -> None:
+            if e.value:
+                _queue_view["open"].add(key)
+                _fill()
+            else:
+                _queue_view["open"].discard(key)
+
+        if is_open:
+            _fill()
+        exp.on_value_change(_toggled)
+
     # --- keyboard navigation ---
     def _set_focus(book_id: str) -> None:
         """Focus a book row: tint it, open it in Details, and scroll it into view."""
         _ensure_rendered(book_id)
         old = focus["id"]
         focus["id"] = book_id
-        if old in row_elements:
-            row_elements[old].classes(remove="book-row-focused")
-        if book_id in row_elements:
-            row_elements[book_id].classes(add="book-row-focused")
+        for item in row_elements.get(old, []) if old else []:
+            item.classes(remove="book-row-focused")
+        copies = row_elements.get(book_id, [])
+        for item in copies:
+            item.classes(add="book-row-focused")
+        if copies:
+            # Every copy is asked; one inside a closed Queue group is hidden and does not scroll.
+            ids = ",".join(str(item.id) for item in copies)
             ui.run_javascript(
-                f'getElement({row_elements[book_id].id}).$el.scrollIntoView({{block:"nearest"}})'
+                f'[{ids}].forEach(i => getElement(i).$el.scrollIntoView({{block:"nearest"}}))'
             )
         _open_book(book_id)
 
+    def _queue_nav_ids() -> list[str]:
+        """The Queue's focusable books in display order: rendered lone rows and the rows of open
+        groups, each book once. Books in closed or not-yet-rendered groups have no visible row."""
+        ids: list[str] = []
+        for group, key in _queue_view["entries"]:
+            if key is None:
+                ids.append(group.books[0].id)
+            elif key in _queue_view["open"]:
+                ids.extend(b.id for b in group.books)
+        return list(dict.fromkeys(ids))
+
     def _nav_focus(delta: int) -> None:
-        ids = [b.id for b in _visible_books()]
+        if scope["kind"] == "queue":
+            ids = _queue_nav_ids()
+        else:
+            ids = [b.id for b in _visible_books()]
         new = _move_focus(ids, focus["id"], delta)
         if new is not None:
             _set_focus(new)
@@ -2159,39 +2500,30 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     ).set_enabled(bool(selected_ids))
             # Authors/series shown are limited to those with books in the active
             # folder filter (when one is set), mirroring the filtered Books list.
-            needs_id = [b for b in tree.needs_id if _in_folder(b)]
-            # The header items (All / Needs id / Needs attention / phase groups) are few and
-            # render up front. The author/series/franchise rows can number in the thousands and
-            # dominate render time, so each becomes a render closure in `nav_pending`, windowed
-            # onto the scroll area exactly like the book list — a slice now, the rest on scroll.
+            # The header items (All / Queue / Check matches / phase groups) are few and render up
+            # front. The author/series/franchise rows can number in the thousands and dominate
+            # render time, so each becomes a render closure in `nav_pending`, windowed onto the
+            # scroll area exactly like the book list — a slice now, the rest on scroll.
             nav_pending: list = []
             with ui.list().props("dense").classes("w-full") as nav_list:
                 all_label = "All books in folder" if folder_filter["path"] else "All books"
                 _nav_item(all_label, "library_books", kind == "all", lambda: _set_scope("all", None))
-                if needs_id:
+                scoped = _queue_candidates()
+                queue = controller.review_queue(scoped)
+                if queue.book_count:
+                    queued_ids = list(dict.fromkeys(b.id for g in queue.groups for b in g.books))
                     _nav_item(
-                        f"Needs identification ({len(needs_id)})",
-                        "help_outline",
-                        kind == "needs_id",
-                        lambda: _set_scope("needs_id", None),
-                        color="negative",
-                        checkbox=_node_checkbox([b.id for b in needs_id]),
+                        f"Queue ({queue.book_count})", "inbox", kind == "queue",
+                        lambda: _set_scope("queue", None),
+                        color="negative" if any(g.kind == "blocked" for g in queue.groups) else "warning",
+                        checkbox=_node_checkbox(queued_ids),
                     )
-                attention = [
-                    b for b in controller.books_needing_attention()
-                    if _in_folder(b) and _matches_filter(b, conditions)
-                ]
-                if attention:
-                    counts = {"error": 0, "warn": 0, "info": 0}
-                    for b in attention:
-                        for f in controller._active_findings(b):
-                            counts[f.severity.value] += 1
+                to_check = controller.books_to_check_matches(scoped)
+                if to_check:
                     _nav_item(
-                        f"Needs attention ({len(attention)})", "flag",
-                        kind == "attention",
-                        lambda: _set_scope("attention", None),
-                        color="negative" if counts["error"] else "warning",
-                        checkbox=_node_checkbox([b.id for b in attention]),
+                        f"Check matches ({len(to_check)})", "rule", kind == "check_matches",
+                        lambda: _set_scope("check_matches", None),
+                        checkbox=_node_checkbox([b.id for b in to_check]),
                     )
                 if view["group_by"] == "phase":
                     universe = [b for b in tree.all_books if _in_folder(b)]
@@ -2397,34 +2729,6 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     label="Sort", value=view["sort"],
                     on_change=lambda e: _set_sort(e.value),
                 ).props("dense outlined options-dense").style("min-width: 8.5rem; max-width: 11rem")
-            with ui.row().classes("items-center q-gutter-md"):
-                # Count over scope+folder (not the text search): the toolbar isn't rebuilt on
-                # every keystroke, so a text-inclusive count would go stale. Scope/folder changes
-                # do rebuild it, keeping this current.
-                needs_work_n = (
-                    sum(1 for b in _books_for_scope() if needs_human(b))
-                    if controller.library_tree_warm() else 0
-                )
-                ui.checkbox(
-                    f"Needs work ({needs_work_n})", value=view["facets"]["needs_work"],
-                    on_change=lambda e: _set_facet("needs_work", e.value),
-                ).props("dense").tooltip(
-                    "Only books that are not yet finished: anything still in progress "
-                    "(not Ready, Organized, Encoded, or Skipped)."
-                )
-                ui.checkbox(
-                    "Attention", value=view["facets"]["findings"],
-                    on_change=lambda e: _set_facet("findings", e.value),
-                ).props("dense").tooltip(
-                    "Only books with an unresolved structural finding — duplicates, mixed works, "
-                    "or an unclear folder layout."
-                )
-                ui.checkbox(
-                    "Blocking errors", value=view["facets"]["errors"],
-                    on_change=lambda e: _set_facet("errors", e.value),
-                ).props("dense").tooltip(
-                    "Only books with a fault that blocks persisting — missing or corrupt files."
-                )
             with ui.row().classes("items-center w-full no-wrap q-gutter-xs"):
                 search = filter_input(
                     _set_filter,
