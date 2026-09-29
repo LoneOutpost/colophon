@@ -289,3 +289,29 @@ def _ancestor_classes(element) -> list[str]:
         element = element.parent_slot.parent
         classes.extend(element._classes)
     return classes
+
+
+async def test_space_on_a_file_checkbox_selects_it(loop_registered, library):  # noqa: F811
+    # Quasar toggles its own box on Space without a click event, so a keyboard user saw the box
+    # ticked while nothing was selected. The key must drive the same selection a click does, and
+    # Shift+Space must extend a range like Shift-click.
+    controller, ids = library
+    workspace = await _render(controller, open_book_id=ids["big"])
+
+    def key(row: int, pressed: str, shift: bool = False) -> None:
+        box = [c for c in workspace._of("Checkbox")
+               if (c._props.get("aria-label") or "").startswith("Select 0")][row]
+        for listener in list(box._event_listeners.values()):
+            if listener.type == "keyup":
+                handle_event(listener.handler, GenericEventArguments(
+                    sender=box, client=workspace._client, args={"key": pressed, "shiftKey": shift}))
+
+    key(3, "Tab")                       # other keys do nothing
+    await workspace.settle()
+    assert _selected_count(workspace) is None
+    key(3, " ")
+    await workspace.settle()
+    assert _selected_count(workspace) == "1 selected"
+    key(7, " ", shift=True)
+    await workspace.settle()
+    assert _selected_count(workspace) == "5 selected"

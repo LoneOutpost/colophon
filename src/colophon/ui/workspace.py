@@ -11,6 +11,7 @@ action, no dead controls, and a consistent spacing scale.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from pathlib import Path
@@ -1100,6 +1101,11 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         file_selection["last_clicked"] = None
                         show_detail(book.id)
 
+                    def _select_label(p: Path) -> str:
+                        # One definition of the checkbox's accessible name, so the keyboard handler
+                        # can find the box again after the rebuild.
+                        return f"Select {p.name}"
+
                     def _on_file_click(e, p: Path) -> None:
                         # Plain click: toggle just this row. Shift-click: select the inclusive
                         # range from the last-clicked row to this one — the contiguous-run
@@ -1116,6 +1122,28 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                             file_selection["paths"].add(p)
                         file_selection["last_clicked"] = p
                         show_detail(book.id)
+
+                    def _on_file_key(e, p: Path) -> None:
+                        # Space/Enter on the checkbox. Quasar toggles its own box on the key without
+                        # a click event, so the selection (which a click drives) never heard it: the
+                        # box showed ticked while nothing was selected. Route the key through the same
+                        # toggle (Shift+Space extends a range like Shift-click), then put focus back
+                        # on this row's box, since the rebuild drops it and a keyboard user would be
+                        # thrown to the top of the page after every toggle.
+                        key = e.args.get("key") if isinstance(e.args, dict) else None
+                        if key not in (" ", "Enter", "Spacebar"):
+                            return
+                        _on_file_click(e, p)
+                        # The rebuilt row arrives over the websocket, so wait (up to ~2s) for the NEW
+                        # box: the old one keeps the same label until the rebuild lands. Through the
+                        # page client: this handler's own checkbox was just deleted by the rebuild.
+                        page_client.run_javascript(
+                            f"(function(label){{const old=document.activeElement;let n=0;(function f(){{"
+                            f"const el=document.querySelector('[aria-label=\"'+CSS.escape(label)+'\"]');"
+                            f"if(el&&el!==old&&el.isConnected){{el.focus();}}"
+                            f"else if(n++<40){{setTimeout(f,50);}}"
+                            f"}})();}})({json.dumps(_select_label(p))})"
+                        )
 
                     def _send_files_to_edge(edge: str) -> None:
                         paths = [p for p in all_paths if p in file_selection["paths"]]
@@ -1220,10 +1248,13 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         with ui.item().classes(" ".join(row_classes)):
                             with ui.item_section().props("side"):
                                 ui.checkbox(value=sf.path in file_selection["paths"]).props(
-                                    f'dense aria-label="Select {sf.path.name}"'
+                                    f'dense aria-label="{_select_label(sf.path)}"'
                                 ).on(
                                     "click", lambda e, p=sf.path: _on_file_click(e, p),
                                     args=["shiftKey"],
+                                ).on(
+                                    "keyup", lambda e, p=sf.path: _on_file_key(e, p),
+                                    args=["key", "shiftKey"],
                                 )
                             with ui.item_section():
                                 ui.item_label(sf.path.name)
@@ -3080,6 +3111,18 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         "document.addEventListener('keydown', function(e){"
         " if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) e.preventDefault();"
         "}, true);"
+        # NiceGUI's shortcut listener (on document) skips only native input/select/button/textarea.
+        # A Quasar checkbox, switch, radio or menu item is a div with an ARIA role, so Space on a
+        # file's checkbox ALSO fired the page's "select book" shortcut and closed the Details pane.
+        # A control that owns the key stops it on body, before it reaches document. Tab and Escape
+        # still pass (focus moves; Quasar closes menus on Escape), and so do Ctrl/Cmd combos (save).
+        "var owns=['checkbox','switch','radio','menuitem','menuitemcheckbox','menuitemradio',"
+        "'option','tab','slider','spinbutton','listbox','combobox'];"
+        "['keydown','keyup'].forEach(function(t){document.body.addEventListener(t,function(e){"
+        " if (e.ctrlKey || e.metaKey || e.key === 'Tab' || e.key === 'Escape') return;"
+        " var el=document.activeElement; var role=el && el.getAttribute && el.getAttribute('role');"
+        " if (role && owns.indexOf(role) >= 0) e.stopPropagation();"
+        "});});"
         "window.__colophon_dirty = false;"
         "window.addEventListener('beforeunload', function(e){"
         " if (window.__colophon_dirty) { e.preventDefault(); e.returnValue = ''; }"
