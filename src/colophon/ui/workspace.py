@@ -1258,11 +1258,24 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                                     ui.button(icon="play_arrow", on_click=_toggle_player).props('flat dense round aria-label="Play the start of this file"').tooltip("Play the start of this file")
                                     ui.button(icon="arrow_upward", on_click=lambda p=sf.path, i=idx: _move(p, i, -1)).props('flat dense round aria-label="Move file up"').tooltip("Move file up").set_enabled(idx > 0)
                                     ui.button(icon="arrow_downward", on_click=lambda p=sf.path, i=idx: _move(p, i, 1)).props('flat dense round aria-label="Move file down"').tooltip("Move file down").set_enabled(idx < len(files) - 1)
-                                    more = ui.button(icon="more_vert").props(
-                                        'flat dense round aria-label="More actions for this file"')
-                                    more.tooltip("More actions")
-                                    with more, ui.menu():
-                                        _file_menu(sf.path)
+                                    # The menu's contents are built on first open, as the
+                                    # navigator's kebab does: built eagerly, four menu elements
+                                    # per row pushed a 1,188-file book's page back up by a third.
+                                    with ui.button(icon="more_vert").props(
+                                        'flat dense round aria-label="More actions for this file"'
+                                    ):
+                                        file_menu = ui.menu()
+                                        built = {"done": False}
+
+                                        def _populate(_=None, m=file_menu, p=sf.path,
+                                                      built=built) -> None:
+                                            if built["done"]:
+                                                return
+                                            built["done"] = True
+                                            with m:
+                                                _file_menu(p)
+
+                                        file_menu.on("before-show", _populate)
 
                     def _paged_list(count: int, row, key: str, noun: str,
                                     props: str = "dense bordered") -> None:

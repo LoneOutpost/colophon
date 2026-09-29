@@ -256,3 +256,36 @@ async def test_shift_click_selects_a_range_over_the_whole_list(loop_registered, 
     tick(19, shift=True)
     await workspace.settle()
     assert _selected_count(workspace) == "10 selected"
+
+
+async def test_a_file_rows_menu_is_built_only_when_opened(loop_registered, library):  # noqa: F811
+    controller, ids = library
+    workspace = await _render(controller, open_book_id=ids["big"])
+    menus = [m for m in workspace._of("Menu")
+             if "colophon-file-row" in _ancestor_classes(m)]
+    assert len(menus) == 50
+    assert all(not m.default_slot.children for m in menus)
+    excluded = controller.get_book(ids["big"]).source_files[3].path
+    menu = menus[3]
+    for listener in list(menu._event_listeners.values()):
+        if listener.type == "beforeShow":
+            handle_event(listener.handler, GenericEventArguments(
+                sender=menu, client=workspace._client, args={}))
+    items = [c for c in menu.default_slot.children if type(c).__name__ == "MenuItem"]
+    assert [i.default_slot.children[0].text for i in items] == [
+        "Move or rename…", "Exclude from this book", "Delete from disk…"]
+    exclude = items[1]
+    for listener in list(exclude._event_listeners.values()):
+        if listener.type == "click":
+            handle_event(listener.handler, GenericEventArguments(
+                sender=exclude, client=workspace._client, args={}))
+    await workspace.settle()
+    assert excluded not in [sf.path for sf in controller.get_book(ids["big"]).source_files]
+
+
+def _ancestor_classes(element) -> list[str]:
+    classes: list[str] = []
+    while element.parent_slot is not None:
+        element = element.parent_slot.parent
+        classes.extend(element._classes)
+    return classes
