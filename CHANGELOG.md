@@ -8,13 +8,17 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The Library works in small windows and at high zoom: below 1024 pixels it shows
+  one pane at a time, with a switcher for Browse, Books and Details.
+- A "Skip to books" link, page headings, and names for every checkbox and icon
+  button on the Library, Manage and Settings pages, for keyboard and
+  screen-reader use.
 - Books whose title looks wrong are held for review instead of showing as
   Identified: a title that is cut off, that is the author's name, or that is only
   a series name or position. The title in the folder's name is offered as a fix.
 - A matched source that adds an author the book's tags, folder and file names do
   not mention is flagged, with a one-click fix that keeps the other authors.
   Dismissing either warning returns the book to its previous state.
-
 - The Queue lists books that appear more than once. It separates copies (identical
   files, the same length, different lengths or different narrators) from one book
   that was split into parts, which can be combined from there.
@@ -23,6 +27,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The Books list shows about twice as many books in the same window. The filters
+  open from a "Filters" button that counts how many are active, and sorting is a
+  menu beside it.
+- A book row shows its first genre and a count of the rest.
+- Escape closes a dialog when nothing in it has changed. It stays open when
+  there are edits, a running job, or results that have not been applied.
 - The Queue groups loose chapter files by folder, and lists a book with a wrong
   title once instead of also listing that its folder disagrees.
 - Books whose files differ in audio quality moved from the Queue to their own
@@ -30,6 +40,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Status badges, tabs, captions and destructive buttons meet the 4.5:1 text
+  contrast requirement in light and dark mode.
+- An unknown view in a `/graph` link opens the default view instead of a blank
+  page.
 - Correcting a matched title or author by hand no longer lowers the identity
   score.
 - Match scoring no longer treats a different volume of a series as agreement, so

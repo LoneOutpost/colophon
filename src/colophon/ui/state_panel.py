@@ -27,6 +27,7 @@ from colophon.core.phases import state_of
 from colophon.core.provenance import provenance_label, provenance_tooltip
 from colophon.core.review import review_reasons
 from colophon.core.state_labels import phase_state_description, state_description
+from colophon.ui.chrome import outline_badge
 
 logger = logging.getLogger(__name__)
 
@@ -251,8 +252,8 @@ def render(controller, book: BookUnit, *, actions: AttentionActions) -> None:
 
     with ui.column().classes("w-full q-gutter-xs q-pa-sm"):
         with ui.row().classes("items-center q-gutter-sm"):
-            label, color = _STATE_BADGE.get(book.state, (book.state.value, "grey-6"))
-            ui.badge(label).props(f"color={color} outline").tooltip(state_description(book.state))
+            label, tone = _STATE_BADGE.get(book.state, (book.state.value, "neutral"))
+            outline_badge(label, tone).tooltip(state_description(book.state))
             # The two confidences are distinct and both shown here, labelled: identity is how well all
             # the evidence (a match included) backs the book; match is the one source record's fit.
             # Identity carries its ceiling because it is a score out of what its class of evidence

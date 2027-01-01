@@ -291,7 +291,7 @@ def render_classic_tree(controller: AppController, focal: str | None = None) -> 
         await _render_maintained()
 
     async def _blast_radius_dialog(node_label: str, kind_label: str, preview) -> bool:
-        with ui.dialog() as dialog, ui.card():
+        with modal() as dialog, ui.card():
             ui.label(f"Reclassifying '{node_label}' as {kind_label.lower()} "
                      f"will change {preview.book_count} books").classes("text-subtitle1")
             with ui.scroll_area().classes("w-full").style("max-height: 40vh"):
@@ -599,6 +599,10 @@ def _parse_hidden(hide: str | None) -> frozenset[str]:
     return frozenset(k for k in (hide or "").split(",") if k in known)
 
 
+# /graph views: URL value -> toggle label.
+_MODES = {"explorer": "Nodes", "classic": "Tree"}
+
+
 def _parse_depth(depth: str | float | None) -> int:
     """Parse a depth (the `?depth=` query string or the spinner's numeric value), clamped to
     [1, 3]; anything invalid falls back to 1."""
@@ -629,6 +633,12 @@ def nodes_url_for_book(book_id: str) -> str:
 def folder_tree_url(path: Path) -> str:
     """The Tree view focused on the folder at `path` (the review queue's Review folder target)."""
     return _mode_url("classic", DirectoryNode.id_for(path))
+
+
+def graph_mode(mode: str | None) -> str:
+    """The view a `?mode=` names, or the default one. The value comes from the URL, and an unknown one
+    used to fail the whole render, leaving a blank page."""
+    return mode if mode in _MODES else "explorer"
 
 
 def _mode_url(mode: str, focal: str | None) -> str:
@@ -826,10 +836,11 @@ def render_graph(
     """/graph: an interactive neighborhood Explorer (default) or the Classic classification tree.
     `mode`, `focal`, `hide`, and `depth` come from the URL query string so every view is a stable
     full render."""
+    mode = graph_mode(mode)
     with page_header(controller, "graph"):
         pass
     ui.toggle(
-        {"explorer": "Nodes", "classic": "Tree"}, value=mode,
+        _MODES, value=mode,
         on_change=lambda e: ui.navigate.to(_mode_url(e.value, focal)),
     ).props("dense no-caps").classes("q-ma-sm")
     if mode == "classic":

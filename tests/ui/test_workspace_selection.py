@@ -125,6 +125,18 @@ class _Workspace:
                     GenericEventArguments(sender=section, client=self._client, args={}),
                 )
 
+    def choose_nav(self, label: str) -> None:
+        """Click a navigator entry (an author, series or scope)."""
+        item = next(e for e in self._of("Item")
+                    if "clickable" in e._props and any(type(d).__name__ == "ItemLabel" and d.text == label
+                           for d in e.descendants()))
+        for listener in list(item._event_listeners.values()):
+            if listener.type == "click":
+                handle_event(
+                    listener.handler,
+                    GenericEventArguments(sender=item, client=self._client, args={}),
+                )
+
     def bulk_actions(self) -> list[str]:
         """Button labels inside the bulk editor (everything the Details pane offers below the bar)."""
         return [b.text for b in self._of("Button")]
