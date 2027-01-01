@@ -1,7 +1,8 @@
 import httpx
+import pytest
 
 from colophon.adapters.sources.openlibrary import OpenLibrarySource
-from colophon.core.sources import SourceQuery
+from colophon.core.sources import SourceQuery, SourceUnavailable
 
 _DOCS = {
     "docs": [
@@ -59,9 +60,10 @@ async def test_search_without_title_returns_empty():
     assert await src.search(SourceQuery(asin="B0")) == []
 
 
-async def test_http_error_returns_empty_not_raise():
+async def test_server_error_reports_the_source_unavailable():
     src = _source(lambda req: httpx.Response(500, text="boom"))
-    assert await src.search(SourceQuery(title="Dune")) == []
+    with pytest.raises(SourceUnavailable):
+        await src.search(SourceQuery(title="Dune"))
 
 
 async def test_retries_on_transport_error_then_gives_up(monkeypatch):
@@ -79,5 +81,6 @@ async def test_retries_on_transport_error_then_gives_up(monkeypatch):
     from colophon.adapters import http
 
     monkeypatch.setattr(http._retried_get.retry, "wait", tenacity.wait_none())
-    assert await src.search(SourceQuery(title="Dune")) == []
+    with pytest.raises(SourceUnavailable):
+        await src.search(SourceQuery(title="Dune"))
     assert calls["n"] == 3

@@ -1,7 +1,8 @@
 import httpx
+import pytest
 
 from colophon.adapters.sources.googlebooks import GoogleBooksSource
-from colophon.core.sources import SourceQuery
+from colophon.core.sources import SourceQuery, SourceUnavailable
 
 _BODY = {
     "items": [
@@ -80,9 +81,10 @@ async def test_no_items_returns_empty():
     assert await src.search(SourceQuery(title="Nothing")) == []
 
 
-async def test_http_error_returns_empty_not_raise():
-    src = _source(lambda req: httpx.Response(503, text="rate limited"))
-    assert await src.search(SourceQuery(title="Dune")) == []
+async def test_rate_limit_reports_the_source_unavailable():
+    src = _source(lambda req: httpx.Response(429, text="rate limited"))
+    with pytest.raises(SourceUnavailable):
+        await src.search(SourceQuery(title="Dune"))
 
 
 async def test_search_includes_series_as_additive_term():

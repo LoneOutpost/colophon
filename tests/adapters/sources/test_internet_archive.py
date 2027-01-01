@@ -1,7 +1,8 @@
 import httpx
+import pytest
 
 from colophon.adapters.sources.internet_archive import InternetArchiveSource
-from colophon.core.sources import SourceQuery
+from colophon.core.sources import SourceQuery, SourceUnavailable
 
 
 def _source(handler) -> InternetArchiveSource:
@@ -59,9 +60,10 @@ async def test_search_empty_title_returns_empty():
     assert await src.search(SourceQuery(title=None)) == []
 
 
-async def test_search_http_error_returns_empty():
+async def test_search_server_error_reports_the_source_unavailable():
     src = _source(lambda r: httpx.Response(500))
-    assert await src.search(SourceQuery(title="anything")) == []
+    with pytest.raises(SourceUnavailable):
+        await src.search(SourceQuery(title="anything"))
 
 
 async def test_metadata_failure_still_yields_candidate():

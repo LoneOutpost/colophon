@@ -127,6 +127,7 @@ from colophon.core.sources import (
     MetadataSource,
     SourceQuery,
     SourceResult,
+    SourceUnavailable,
     arrange_sources,
     unchecked_edition_fields,
 )
@@ -173,7 +174,7 @@ from colophon.services.ingest import (
     run_local_phases,
     sweep_missing,
 )
-from colophon.services.matching import gather_matches, query_for_book
+from colophon.services.matching import SourceBreaker, gather_matches, query_for_book
 from colophon.services.organize import (
     Disposition,
     OrganizeResult,
@@ -2532,16 +2533,17 @@ class AppController:
         made or withdrawn). The score reads no graph, so this needs no re-derive."""
         book.identity_confidence = book_identity_confidence(book)
 
-    async def recheck_confidence(self, book: BookUnit) -> None:
+    async def recheck_confidence(self, book: BookUnit) -> list[str]:
         """Revert to auto confidence: re-query all sources, rescore, clear the
-        manual flag, and persist."""
+        manual flag, and persist. Returns the names of sources that could not answer."""
         book = self._apply_confirmed([book])[0]
         book.manually_confirmed = False
         self._restamp_identity(book)
-        results = await gather_matches(self.ctx.sources, query_for_book(book))
-        self._rescore_after_match(book, results)
+        gathered = await gather_matches(self.ctx.sources, query_for_book(book))
+        self._rescore_after_match(book, gathered.results, complete=not gathered.unavailable)
         book.touch()
         self.ctx.books.upsert(book)
+        return gathered.unavailable
 
     # --- match review / apply (FR-2.4, FR-3.3) ---
     def _apply_confirmed(self, books: list[BookUnit]) -> list[BookUnit]:
@@ -2561,8 +2563,8 @@ class AppController:
     async def get_matches(self, book: BookUnit) -> list[SourceResult]:
         """Re-query all sources for `book` and return candidate matches, best first."""
         book = self._apply_confirmed([book])[0]
-        results = await gather_matches(self.ctx.sources, query_for_book(book))
-        return self._score(book, results).ranked
+        gathered = await gather_matches(self.ctx.sources, query_for_book(book))
+        return self._score(book, gathered.results).ranked
 
     def identify_candidates(self) -> list[BookUnit]:
         """Books eligible for Identify: not manually confirmed, not organized, with a
@@ -2594,14 +2596,23 @@ class AppController:
     def _identify_plan(self, proposals: list[QuickMatchProposal], skipped: int) -> IdentifyPlan:
         """Partition scanned proposals into the IdentifyPlan counts (shared by preview/retry)."""
         threshold = self.ctx.config.review_threshold
-        to_apply = sum(
-            1 for p in proposals
-            if p.best is not None and p.confidence >= threshold and not p.author_inferred
-        )
+        to_apply = sum(1 for p in proposals if self._is_confident(p, threshold))
+        unchecked = sum(1 for p in proposals if self._is_unchecked(p, threshold))
         return IdentifyPlan(
-            proposals=proposals, threshold=threshold,
-            to_apply=to_apply, to_review=len(proposals) - to_apply, skipped=skipped,
+            proposals=proposals, threshold=threshold, to_apply=to_apply,
+            to_review=len(proposals) - to_apply - unchecked, unchecked=unchecked, skipped=skipped,
         )
+
+    @staticmethod
+    def _is_confident(p: QuickMatchProposal, threshold: float) -> bool:
+        """Whether Identify applies this proposal without review."""
+        return p.best is not None and p.confidence >= threshold and not p.author_inferred
+
+    @classmethod
+    def _is_unchecked(cls, p: QuickMatchProposal, threshold: float) -> bool:
+        """Whether an outage left this proposal undecided: nothing confident was found, but a source
+        that might have known the book could not answer."""
+        return bool(p.unavailable) and not cls._is_confident(p, threshold)
 
     async def retry_identify(
         self, plan: IdentifyPlan, book_ids: list[str],
@@ -2621,10 +2632,11 @@ class AppController:
     def apply_identify(self, plan: IdentifyPlan) -> IdentifySummary:
         """Fill-empty apply the confident proposals (Ready) and re-score the rest
         (Unsure), in one undo batch. Manually-confirmed and organized books
-        are not in the plan and are never touched."""
+        are not in the plan and are never touched. A book left undecided by a source
+        outage is not touched either, so it stays a candidate for the next run."""
         items: list[tuple[BookUnit, dict[str, str | None], str]] = []
         for p in plan.proposals:
-            if p.best is not None and p.confidence >= plan.threshold and not p.author_inferred:
+            if p.best is not None and self._is_confident(p, plan.threshold):
                 unchecked = self.unchecked_match_fields(p.best)
                 updates = {
                     k: v for k, v in self.match_field_values(p.best).items()
@@ -2636,14 +2648,16 @@ class AppController:
         batch = bulk_apply_fields(self.ctx.books, self.ctx.history, items) if items else ""
 
         auto = 0
-        for p in plan.proposals:
+        decided = [p for p in plan.proposals if not self._is_unchecked(p, plan.threshold)]
+        for p in decided:
             ready = self._rescore_and_persist(p)
             if ready and p.best is not None and p.confidence >= plan.threshold:
                 auto += 1
         if items:
             self._resync_books([book for book, _updates, _provider in items])
         return IdentifySummary(
-            auto_matched=auto, routed_to_review=len(plan.proposals) - auto, batch_id=batch,
+            auto_matched=auto, routed_to_review=len(decided) - auto,
+            unchecked=len(plan.proposals) - len(decided), batch_id=batch,
         )
 
     async def quick_match_scan(
@@ -2659,19 +2673,25 @@ class AppController:
         later re-scoring), and the scan confidence. Books are scanned concurrently.
         `search_fields` (when given) restricts which fields seed the query.
         `progress(book_id, kind)` fires once per book as it resolves, kind 'ok' when a
-        source returned a candidate else 'fail'."""
+        source returned a candidate, 'unavailable' when none did and a source could not
+        answer, else 'fail'."""
         chosen = [s for s in self.ctx.sources if s.name in source_names]
         sem = asyncio.Semaphore(_MATCH_CONCURRENCY)
+        breaker = SourceBreaker()
 
         async def _scan(book: BookUnit) -> QuickMatchProposal:
             async with sem:
-                results = await gather_matches(chosen, query_for_book(book, search_fields))
-                outcome = self._score(book, results)
+                gathered = await gather_matches(
+                    chosen, query_for_book(book, search_fields), breaker=breaker
+                )
+                outcome = self._score(book, gathered.results)
                 if progress is not None:
-                    progress(book.id, "ok" if outcome.best is not None else "fail")
+                    missed = "unavailable" if gathered.unavailable else "fail"
+                    progress(book.id, "ok" if outcome.best is not None else missed)
                 return QuickMatchProposal(
-                    book=book, best=outcome.best, results=results,
+                    book=book, best=outcome.best, results=gathered.results,
                     confidence=outcome.confidence, author_inferred=outcome.author_inferred,
+                    unavailable=gathered.unavailable,
                 )
 
         return list(await asyncio.gather(*(_scan(b) for b in books)))
@@ -2725,11 +2745,14 @@ class AppController:
         return ready
 
     def _rescore_after_match(
-        self, book: BookUnit, results: list[SourceResult], *, author_inferred: bool = False
+        self, book: BookUnit, results: list[SourceResult], *, author_inferred: bool = False,
+        complete: bool = True,
     ) -> bool:
         """Re-score `book` against `results`, set its confidence/signals, and mark the
         MATCH phase fresh (an online-source match). Returns True if it is now Ready.
-        An `author_inferred` match never auto-readies (it routes to review). Confidence/
+        An `author_inferred` match never auto-readies (it routes to review). With
+        `complete=False` (a source was down) a book that is not Ready is not marked as
+        matched, so it stays a candidate for Identify. Confidence/
         state are persisted by the caller (not part of the undoable batch)."""
         outcome = self._score(book, results)
         book.confidence = outcome.confidence
@@ -2739,7 +2762,8 @@ class AppController:
             outcome.confidence >= self.ctx.config.review_threshold
             and has_identity and not author_inferred
         )
-        mark(book, Phase.MATCH, PhaseState.FRESH)
+        if ready or complete:
+            mark(book, Phase.MATCH, PhaseState.FRESH)
         resync_state(book, ready_threshold=self.ctx.config.review_threshold)
         return ready
 
@@ -3150,8 +3174,9 @@ class AppController:
         source_name: str,
     ) -> list[SourceResult]:
         """Query a single chosen source with the (user-edited) fields and return
-        the results ranked against `book`. An unknown source name or a source
-        error yields an empty list (logged)."""
+        the results ranked against `book`. An unknown source name or an unexpected source
+        error yields an empty list (logged); `SourceUnavailable` is raised so the caller can
+        report the outage instead of "no matches"."""
         source = next((s for s in self.ctx.sources if s.name == source_name), None)
         if source is None:
             logger.warning(f"search_matches: unknown source {source_name!r}")
@@ -3165,6 +3190,8 @@ class AppController:
         )
         try:
             results = await source.search(query)
+        except SourceUnavailable:
+            raise
         except Exception as e:  # a source failing must not crash the search (BLE001 intentional)
             logger.warning(f"source {source_name} failed in search_matches: {e}")
             return []

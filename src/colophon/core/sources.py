@@ -34,6 +34,11 @@ def unchecked_edition_fields(provider: str, offered: Iterable[str], *, strict: b
     return {f for f in offered if f in EDITION_SPECIFIC_FIELDS}
 
 
+class SourceUnavailable(Exception):
+    """A source could not answer (unreachable, rate limited, refusing, or failing). Distinct from an
+    empty result, which means the source answered and has no such book."""
+
+
 class SourceQuery(_Base):
     title: str | None = None
     author: str | None = None
@@ -68,7 +73,8 @@ class SourceResult(_Base):
 
 @runtime_checkable
 class MetadataSource(Protocol):
-    """A metadata source. `name` identifies its provenance; `search` is async."""
+    """A metadata source. `name` identifies its provenance; `search` is async, returns [] when the
+    source has no such book, and raises `SourceUnavailable` when it could not answer."""
 
     name: str
 

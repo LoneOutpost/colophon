@@ -13,10 +13,10 @@ from typing import Any
 
 import httpx
 
-from colophon.adapters.http import HTTP_RETRY
+from colophon.adapters.http import HTTP_RETRY, answer_or_none
 from colophon.core.coerce import to_float, year_or_none
 from colophon.core.models import Chapter, _Base
-from colophon.core.sources import SourceQuery, SourceResult
+from colophon.core.sources import SourceQuery, SourceResult, SourceUnavailable
 
 _AUDNEX_BASE = "https://api.audnex.us"
 _AUDIBLE_BASE = "https://api.audible.com/1.0"
@@ -59,36 +59,40 @@ class AudnexusSource:
         return []
 
     async def _by_asins(self, asins: list[str]) -> list[SourceResult]:
-        """Fetch each ASIN's book and return the ones that resolve (an unknown ASIN yields None)."""
-        if not asins:
-            return []
-        books = await asyncio.gather(*(self._fetch_book(a) for a in asins))
-        return [self._to_result(b) for b in books if b is not None]
+        """Fetch each ASIN's book and return the ones that resolve (an unknown ASIN yields None).
+        Raises `SourceUnavailable` only when a fetch failed and no other one produced a book."""
+        fetched = await asyncio.gather(
+            *(self._fetch_book(a) for a in asins), return_exceptions=True
+        )
+        books: list[dict[str, Any]] = []
+        outage: SourceUnavailable | None = None
+        for item in fetched:
+            if isinstance(item, SourceUnavailable):
+                outage = item
+            elif isinstance(item, BaseException):
+                raise item
+            elif item is not None:
+                books.append(item)
+        if outage is not None and not books:
+            raise outage
+        return [self._to_result(b) for b in books]
 
     async def _search_asins(self, query: SourceQuery) -> list[str]:
         """Resolve candidate ASINs for a title/author via Audible's catalog
         keyword search, capped to `max_results` (best-relevance first)."""
         keywords = " ".join(filter(None, [query.title, query.author]))
-        try:
-            resp = await self._catalog_get(keywords)
-        except httpx.HTTPError:
-            return []
-        if resp.status_code >= 400:
+        resp = await answer_or_none(self._catalog_get(keywords))
+        if resp is None:
             return []
         products = (resp.json() or {}).get("products") or []
         asins = [p["asin"] for p in products if isinstance(p, dict) and p.get("asin")]
         return asins[: self._max_results]
 
     async def _fetch_book(self, asin: str) -> dict[str, Any] | None:
-        """Fetch and normalize one book from Audnexus, or None when unavailable
-        (e.g. a delisted ASIN returns 404)."""
-        try:
-            resp = await self._book_get(asin)
-        except httpx.HTTPError:
-            return None
-        if resp.status_code >= 400:
-            return None
-        return resp.json() or None
+        """Fetch one book from Audnexus, or None when it has no such book (e.g. a
+        delisted ASIN returns 404)."""
+        resp = await answer_or_none(self._book_get(asin))
+        return None if resp is None else resp.json() or None
 
     @HTTP_RETRY
     async def _book_get(self, asin: str) -> httpx.Response:

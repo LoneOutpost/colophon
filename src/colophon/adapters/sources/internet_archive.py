@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from colophon.adapters.http import HTTP_RETRY
+from colophon.adapters.http import HTTP_RETRY, answer_or_none
 from colophon.core.sources import SourceQuery, SourceResult
 from colophon.core.textparse import parse_narrators, parse_runtime_ms
 
@@ -57,11 +57,8 @@ class InternetArchiveSource:
             "rows": _MAX_CANDIDATES,
             "output": "json",
         }
-        try:
-            resp = await self._search(params)
-        except httpx.HTTPError:
-            return []
-        if resp.status_code >= 400:
+        resp = await answer_or_none(self._search(params))
+        if resp is None:
             return []
         docs = (((resp.json() or {}).get("response")) or {}).get("docs") or []
         # Fetch each candidate's per-item metadata concurrently rather than in a

@@ -1,6 +1,8 @@
 import httpx
+import pytest
 
 from colophon.adapters.http import get_json_list
+from colophon.core.sources import SourceUnavailable
 
 
 def _client(handler) -> httpx.AsyncClient:
@@ -37,7 +39,7 @@ async def test_status_4xx_yields_empty_list():
     assert out == []
 
 
-async def test_transport_error_yields_empty_list(monkeypatch):
+async def test_transport_error_raises_source_unavailable(monkeypatch):
     import tenacity
 
     from colophon.adapters import http
@@ -48,5 +50,11 @@ async def test_transport_error_yields_empty_list(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("boom")
 
-    out = await get_json_list(_client(handler), "/s", params={}, key="docs")
-    assert out == []
+    with pytest.raises(SourceUnavailable):
+        await get_json_list(_client(handler), "/s", params={}, key="docs")
+
+
+@pytest.mark.parametrize("status", [401, 403, 408, 429, 500, 503])
+async def test_refusals_and_server_errors_raise_source_unavailable(status):
+    with pytest.raises(SourceUnavailable):
+        await get_json_list(_client(lambda r: httpx.Response(status)), "/s", params={}, key="docs")

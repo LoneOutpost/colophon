@@ -875,8 +875,16 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
 
                         async def _recheck(b=book) -> None:
                             with busy(recheck_btn):
-                                await controller.recheck_confidence(b)
-                            ui.notify("Confirmation withdrawn; confidence rechecked")
+                                down = await controller.recheck_confidence(b)
+                            if down:
+                                names = ", ".join(controller.source_label(n) for n in down)
+                                ui.notify(
+                                    f"Confirmation withdrawn. {names} could not be reached, so the "
+                                    "score may be too low. Match the book again later.",
+                                    type="warning",
+                                )
+                            else:
+                                ui.notify("Confirmation withdrawn; confidence rechecked")
                             repaint(nav=True, list=True, status=True, detail_book_id=b.id)
 
                         recheck_btn.on_click(single_flight(_recheck))
