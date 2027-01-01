@@ -6,8 +6,27 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The Library works in small windows and at high zoom: below 1024 pixels it shows
+  one pane at a time, with a switcher for Browse, Books and Details.
+- A "Skip to books" link, page headings, and names for every checkbox and icon
+  button on the Library, Manage and Settings pages, for keyboard and
+  screen-reader use.
+
+### Changed
+
+- The Books list shows about twice as many books in the same window. The filters
+  open from a "Filters" button that counts how many are active, and sorting is a
+  menu beside it.
+- A book row shows its first genre and a count of the rest.
+
 ### Fixed
 
+- Status badges, tabs, captions and destructive buttons meet the 4.5:1 text
+  contrast requirement in light and dark mode.
+- An unknown view in a `/graph` link opens the default view instead of a blank
+  page.
 - Match scoring no longer treats a different volume of a series as agreement, so
   "Book 1" is not matched to "Book 2" when a preferred source only has the latter.
 - Match scoring recognizes the same book written differently: "Stand, The",

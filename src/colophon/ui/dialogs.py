@@ -31,6 +31,7 @@ from colophon.core.triage import has_blocking_error, has_weak_identity, is_ready
 from colophon.services.editing import EMBEDDED_SOURCE_FIELDS
 from colophon.services.ingest import ScanOptions, ScanScope
 from colophon.ui.batch_log import BatchItem, BatchLog
+from colophon.ui.chrome import name_control
 from colophon.ui.scope import scope_selector
 
 logger = logging.getLogger(__name__)
@@ -121,7 +122,9 @@ def attach_history_menu(
     if not items:
         return
     with field.add_slot("append"):
-        with ui.button(icon="history").props("flat dense round size=sm").tooltip(tooltip):
+        with name_control(
+            ui.button(icon="history").props("flat dense round size=sm"), tooltip
+        ).tooltip(tooltip):
             with ui.menu():
                 for it in items:
                     ui.menu_item(str(item_text(it)), on_click=lambda i=it: on_pick(i))
@@ -719,16 +722,19 @@ def compare_dialog(
                             current = get_field(book, key)
                             with ui.item():
                                 with ui.item_section().props("avatar"):
-                                    checks[key] = ui.checkbox(
+                                    checks[key] = name_control(ui.checkbox(
                                         value=(source != (current or None) and key not in unchecked)
-                                    )
+                                    ), f"Use this {field_labels.get(key, key)}")
                                 with ui.item_section():
                                     ui.item_label(f"{field_labels.get(key, key)}: {source}")
                                     ui.item_label(f"current: {current or '(none)'}").props("caption")
                         if result.cover_url:
                             with ui.item():
                                 with ui.item_section().props("avatar"):
-                                    checks["cover"] = ui.checkbox(value=(result.cover_url != book.cover_url))
+                                    checks["cover"] = name_control(
+                                        ui.checkbox(value=(result.cover_url != book.cover_url)),
+                                        "Use this cover",
+                                    )
                                 with ui.item_section():
                                     ui.item_label("Cover art")
                                     ui.item_label(result.cover_url).props("caption")
@@ -972,7 +978,7 @@ async def quick_match_dialog(
                 cur = p.book.title or "(untitled)"
                 if p.best is None:
                     with ui.row().classes("w-full items-center no-wrap q-py-xs"):
-                        ui.icon("block").classes("text-grey-5 q-mr-sm")
+                        ui.icon("block").classes("colophon-muted q-mr-sm")
                         with ui.column().classes("gap-0"):
                             ui.label(cur)
                             ui.label(miss_caption(p, controller.source_label)).classes("text-caption colophon-muted")
@@ -982,6 +988,7 @@ async def quick_match_dialog(
                         value=checked[p.book.id],
                         on_change=lambda e, bid=p.book.id: checked.__setitem__(bid, e.value),
                     )
+                    name_control(box, f"Apply the match for {cur}")
                     checks[p.book.id] = box
                     exp = ui.expansion().classes("w-full")
                     with exp.add_slot("header"):
@@ -1291,7 +1298,10 @@ async def scan_dialog(
                 with ui.scroll_area().classes("w-full").style("max-height: 42vh"):
                     for r in rows:
                         with ui.row().classes("items-center no-wrap q-gutter-sm"):
-                            cb = ui.checkbox(value=True).props("dense")
+                            cb = name_control(
+                                ui.checkbox(value=True).props("dense"),
+                                f"Change {r.field} from {r.before} to {r.after}",
+                            )
                             ui.label(
                                 f'{r.field}: "{r.before}" → "{r.after}"'
                             ).classes("text-caption colophon-muted")

@@ -56,7 +56,14 @@ from colophon.core.triage import (
 from colophon.core.view_state import snapshot_to_view, view_to_snapshot
 from colophon.services.ingest import auto_scan_needs_confirmation
 from colophon.ui import state_panel
-from colophon.ui.chrome import brand_mark, empty_state, jobs_indicator
+from colophon.ui.chrome import (
+    brand_mark,
+    empty_state,
+    heading,
+    jobs_indicator,
+    name_control,
+    outline_badge,
+)
 from colophon.ui.dialogs import (
     attach_history_menu,
     bulk_remap_dialog,
@@ -122,7 +129,7 @@ def _move_focus(ids: list[str], current: str | None, delta: int) -> str | None:
     return ids[index]
 
 
-# Short state label + Quasar color for the per-row state badge.
+# Short state label + outline tone (see theme.BADGE_TEXT_LIGHT) for the per-row state badge.
 _PAGE = 50  # book rows rendered per chunk; ~a viewport, the rest fill in on scroll
 _NAV_PAGE = 80  # navigator entity rows (author/series/franchise) rendered per chunk
 _FILES_PAGE = 50  # Details-pane file rows rendered per "Show more"; each row is ~25 elements
@@ -133,17 +140,16 @@ _QUEUE_ICON: dict[str, tuple[str, str]] = {
     "finding": ("warning_amber", "warning"),
     "weak": ("trending_down", "warning"),
 }
-
 _STATE_BADGE: dict[BookState, tuple[str, str]] = {
-    BookState.DETECTED: ("Detected", "grey-6"),
-    BookState.IDENTIFIED: ("Identified", "grey-6"),
+    BookState.DETECTED: ("Detected", "neutral"),
+    BookState.IDENTIFIED: ("Identified", "neutral"),
     BookState.NEEDS_REVIEW: ("Unsure", "warning"),
     BookState.READY: ("Ready", "positive"),
     BookState.ENCODING: ("Encoding", "info"),
     BookState.ENCODED: ("Encoded", "info"),
     BookState.ORGANIZED: ("Organized", "info"),
     BookState.FAILED: ("Failed", "negative"),
-    BookState.SKIPPED: ("Skipped", "grey-6"),
+    BookState.SKIPPED: ("Skipped", "neutral"),
 }
 
 _SEVERITY_BADGE: dict[FindingSeverity, tuple[str, str]] = {
@@ -166,6 +172,12 @@ _STATE_FILTER_OPTIONS: dict[str, str] = {
     BookState.FAILED.value: "Failed",
     BookState.SKIPPED.value: "Skipped",
 }
+
+# The Library panes, as the narrow-window switcher names them.
+_PANES = {"browse": "Browse", "books": "Books", "details": "Details"}
+
+# Books-list sort orders, in menu order.
+_SORT_OPTIONS = {"title": "Title A-Z", "conf_asc": "Worst first", "conf_desc": "Best first"}
 
 # Status-bar state badges: (BookState value, short label, color). Shown only when count > 0.
 _STATUS_BADGES = [
@@ -231,8 +243,8 @@ _BAND_COLOUR = {"high": "positive", "mid": "warning", "low": "negative"}
 def _state_badge(book: BookUnit) -> None:
     """Render the per-book state badge. The tooltip always explains the state, and appends
     the specific review reasons when the book is uncertain."""
-    label, color = _STATE_BADGE.get(book.state, (book.state.value, "grey-6"))
-    ui.badge(label).props(f"color={color} outline").tooltip(state_badge_tooltip(book))
+    label, tone = _STATE_BADGE.get(book.state, (book.state.value, "neutral"))
+    outline_badge(label, tone).tooltip(state_badge_tooltip(book))
 
 
 _CHIP_FIELDS = ("genre", "tag")
@@ -385,6 +397,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     scope: dict[str, object] = {"kind": "all", "key": None}
     folder_filter: dict[str, object] = {"path": None}
     book_filter: dict[str, str] = {"text": initial_filter or ""}
+    # Which pane a narrow window shows, with the elements that reflect it (filled in by the shell).
+    narrow: dict = {"pane": "books", "row": None, "buttons": {}}
     editor_state: dict[str, object] = {
         "book_id": None, "is_dirty": None, "save_pending": None, "save": None, "write": None,
     }
@@ -903,7 +917,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         if block_tip:
                             ready_btn.tooltip(f"Can't mark ready — {block_tip}")
 
-                with ui.row().classes("w-full no-wrap items-start q-gutter-md"):
+                with ui.row().classes("w-full no-wrap items-start q-gutter-md colophon-detail-body"):
                     # Left aside: cover, status, location.
                     with ui.column().classes("items-center q-gutter-xs").style("width: 120px; flex: 0 0 120px"):
                         _render_cover(book, width=112, height=168, icon="text-h2")
@@ -933,8 +947,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                             with ui.row().classes("items-center w-full q-gutter-xs q-mb-xs"):
                                 for sig in book.confidence_signals:
                                     color = "positive" if sig.points >= 0 else "negative"
-                                    ui.badge(f"{sig.name.replace('_', ' ')} {sig.points:+d}").props(
-                                        f"color={color} outline"
+                                    outline_badge(
+                                        f"{sig.name.replace('_', ' ')} {sig.points:+d}", color
                                     ).classes("colophon-signal").tooltip(sig.detail)
 
                         # Attention sits up top, right under the confidence read-out, so the score,
@@ -1797,10 +1811,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             item.classes("book-row-focused")
         with item:
             with ui.item_section().props("avatar"):
-                row_checks.setdefault(book.id, []).append(ui.checkbox(
+                row_checks.setdefault(book.id, []).append(name_control(ui.checkbox(
                     value=book.id in selected_ids,
                     on_change=lambda e, bid=book.id: _toggle_book(bid, e.value),
-                ).props("dense"))
+                ).props("dense"), f"Select {book.title or 'untitled book'}"))
             with ui.item_section().props("avatar"):
                 _render_cover(book, width=36, height=54, thumb=True)
             with ui.item_section().classes("cursor-pointer").on(
@@ -1859,13 +1873,13 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                             ui.label(quality).classes(
                                 f"text-caption {_qcls} colophon-mono text-no-wrap"
                             ).tooltip("Audio quality across this book's files")
-                        for label in chip_labels[:3]:
+                        for label in chip_labels[:1]:
                             ui.chip(label, color=None).props(
                                 "dense square size=sm clickable"
                             ).classes("colophon-tag-chip").tooltip(label).on(
                                 "click.stop", lambda lbl=label: _filter_to(lbl)
                             )
-                        rest = chip_labels[3:]
+                        rest = chip_labels[1:]
                         if rest:
                             ui.chip(f"+{len(rest)}", color=None).props(
                                 "dense square size=sm"
@@ -2401,7 +2415,9 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             if checkbox is not None:
                 checked, on_change = checkbox
                 with ui.item_section().props("avatar"):
-                    ui.checkbox(value=checked, on_change=on_change)
+                    name_control(
+                        ui.checkbox(value=checked, on_change=on_change), f"Select all books in {label}"
+                    )
             with ui.item_section().props("avatar"):
                 ui.icon(icon, color=color) if color else ui.icon(icon)
             with ui.item_section():
@@ -2531,7 +2547,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 "Multiselect", value=view["multiselect"], on_change=lambda e: _set_multiselect(e.value)
             ).props("dense").classes("q-mb-sm")
             ui.toggle(
-                {"author": "By author", "series": "By series", "franchise": "By franchise", "phase": "By phase"},
+                {"author": "Author", "series": "Series", "franchise": "Franchise", "phase": "Phase"},
                 value=view["group_by"],
                 on_change=lambda e: _set_group_by(e.value),
             ).props("dense no-caps").classes("w-full q-mb-sm")
@@ -2714,13 +2730,36 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     "colophon-chip"
                 ).on("remove", lambda _e, idx=i: _remove_condition(idx))
 
+    facet_panel: dict = {"open": False}  # the Books toolbar's filter and sort controls
+
+    def _sync_sort() -> None:
+        """Name the sort button after the order in force; it has no visible label of its own."""
+        name = f"Sort: {_SORT_OPTIONS.get(view['sort'], 'unsorted')}"
+        name_control(facet_panel["sort"], name)
+        facet_panel["sort_tip"].set_text(name)
+
+    def _sync_facets() -> None:
+        """Match the facet panel and its button to the state: the button counts the active facets, so
+        a closed panel still says why the list is short."""
+        active = sum(1 for value in view["facets"].values() if value)
+        button = facet_panel["button"]
+        button.set_text(f"Filters ({active})" if active else "Filters")
+        button.props["aria-expanded"] = "true" if facet_panel["open"] else "false"
+        facet_panel["panel"].set_visibility(facet_panel["open"])
+
+    def _toggle_facets() -> None:
+        facet_panel["open"] = not facet_panel["open"]
+        _sync_facets()
+
     def _set_facet(name: str, value) -> None:
         view["facets"][name] = value
+        _sync_facets()
         _update_count()
         refresh_list()
 
     def _set_sort(value: str) -> None:
         view["sort"] = value or "none"
+        _sync_sort()
         _update_count()
         refresh_list()
 
@@ -2741,8 +2780,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         # Books toolbar: facet bar + free-text filter + selection controls.
         middle_toolbar.clear()
         with middle_toolbar:
-            ui.label("Every book in the current scope.").classes("text-caption colophon-muted")
-            with ui.row().classes("items-center w-full q-gutter-xs"):
+            facet_row = ui.row().classes("items-center w-full q-gutter-xs colophon-facets")
+            with facet_row:
                 ui.select(
                     _STATE_FILTER_OPTIONS,
                     multiple=True, label="State", value=view["facets"]["state"],
@@ -2780,11 +2819,6 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     multiple=True, label="Missing", value=view["facets"]["missing"],
                     on_change=lambda e: _set_facet("missing", e.value),
                 ).props("dense outlined options-dense").classes("col").style("min-width: 8.5rem")
-                ui.select(
-                    {"conf_asc": "Worst first", "conf_desc": "Best first", "title": "Title A-Z"},
-                    label="Sort", value=view["sort"],
-                    on_change=lambda e: _set_sort(e.value),
-                ).props("dense outlined options-dense").style("min-width: 8.5rem; max-width: 11rem")
             with ui.row().classes("items-center w-full no-wrap q-gutter-xs"):
                 search = filter_input(
                     _set_filter,
@@ -2793,7 +2827,9 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     aria_label="Filter the library",
                 ).classes("col")
                 refs["filter"] = search  # so the "/" shortcut can focus it
-                with ui.button(icon="add").props("flat dense round") as add_btn:
+                with name_control(
+                    ui.button(icon="add").props("flat dense round"), "Add a field-scoped filter"
+                ) as add_btn:
                     add_btn.classes("colophon-muted").tooltip("Add a field-scoped filter")
                     with ui.menu() as add_menu:
                         with ui.column().classes("q-pa-sm gap-2").style("min-width: 260px"):
@@ -2838,11 +2874,26 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             filter_chips = ui.row().classes("items-center w-full q-gutter-xs")
             refs["filter_chips"] = filter_chips
             _render_filter_chips()
-            with ui.row().classes("items-center w-full no-wrap q-gutter-xs"):
-                ui.button("Select all", icon="done_all", on_click=_select_visible) \
+            with ui.row().classes("items-center w-full q-gutter-xs"):
+                facet_panel["panel"] = facet_row
+                facet_panel["button"] = ui.button(
+                    "Filters", icon="tune", on_click=_toggle_facets
+                ).props("flat dense no-caps").tooltip("Filter by state, confidence, or missing fields")
+                _sync_facets()
+                sort_button = ui.button(icon="sort").props("flat dense round")
+                facet_panel["sort"] = sort_button
+                with sort_button:
+                    facet_panel["sort_tip"] = ui.tooltip("")
+                _sync_sort()
+                with sort_button, ui.menu():
+                    for sort_key, sort_label in _SORT_OPTIONS.items():
+                        ui.menu_item(
+                            sort_label, on_click=lambda k=sort_key: _set_sort(k)
+                        )
+                ui.button("Select all", on_click=_select_visible) \
                     .props("flat dense no-caps").tooltip("Select all books matching the filter")
                 refs["deselect_btn"] = ui.button(
-                    "Deselect visible", icon="remove_done", on_click=_deselect_smart
+                    "Deselect visible", on_click=_deselect_smart
                 ).props("flat dense no-caps").tooltip(
                     "Deselect the books matching the filter; once none are visible, deselects all "
                     "(including any hidden by the filter)"
@@ -2875,6 +2926,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         scope["kind"], scope["key"] = kind, key
         refresh_nav()
         _render_middle()
+        _show_pane("books")
         _persist_view()
 
     def _clear_folder_filter() -> None:
@@ -2894,10 +2946,20 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         """The selection moved; the pane follows it."""
         _render_pane(detail_pane.selection_changed())
 
+    def _show_pane(name: str) -> None:
+        """Choose the pane a narrow window shows. A wide window shows all three and ignores this."""
+        narrow["pane"] = name
+        row = narrow["row"]
+        if row is not None:
+            row.classes(remove=" ".join(f"show-{key}" for key in _PANES), add=f"show-{name}")
+        for key, button in narrow["buttons"].items():
+            button.props["aria-pressed"] = "true" if key == name else "false"
+
     def _open_book(book_id: str) -> None:
         """Explicitly open one book — a row click, a deep link, an action on that book. Outranks a
         live bulk selection, because the user asked for this book."""
         _render_pane(detail_pane.open(book_id))
+        _show_pane("details")
 
     def _toggle_node(book_ids: list[str], on: bool) -> None:
         # Multiselect operates on navigator entries (authors/series): checking a
@@ -3172,8 +3234,9 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                              clear_selection=_clear_selection)
 
     with ui.header(elevated=True).classes("items-center q-px-md"):
+        ui.link("Skip to books", "#colophon-books").classes("colophon-skip")
         brand_mark()
-        ui.label("Colophon").classes("text-h6 q-ml-sm text-weight-medium")
+        heading("Colophon", 1).classes("text-h6 q-ml-sm text-weight-medium")
         app_tabs(controller, "library")
         ui.space()
 
@@ -3207,10 +3270,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
 
         jobs_indicator(controller)
         dark_mode_button(dark)
-        ui.button(
+        name_control(ui.button(
             icon="view_column",
             on_click=lambda: ui.run_javascript("window.colophonResetColumns && colophonResetColumns()"),
-        ).props("flat round").tooltip("Reset column widths")
+        ).props("flat round").classes("colophon-wide-only"), "Reset column widths").tooltip("Reset column widths")
 
     # The navigator is an in-content card rather than ui.left_drawer: the drawer
     # syncs its open state with a JavaScript round-trip on connect (1.0s timeout)
@@ -3220,29 +3283,39 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     # height, so height:100% would collapse each card to its content and flatten the
     # internal scroll-areas to 0. Stretch sizes them correctly and the scroll-areas
     # absorb any overflow.
-    with ui.row().classes("w-full no-wrap q-pa-md items-stretch").style(
-        "flex: 1; min-height: 0; gap: 0"
+    with ui.row().classes("colophon-pane-switch w-full no-wrap").props(
+        'role=group aria-label="Show pane"'
     ):
+        for pane_key, pane_label in _PANES.items():
+            narrow["buttons"][pane_key] = ui.button(
+                pane_label, on_click=lambda k=pane_key: _show_pane(k)
+            ).props("flat no-caps")
+    narrow["row"] = ui.row().classes(
+        "colophon-panes w-full no-wrap q-pa-md items-stretch"
+    ).style("flex: 1; min-height: 0; gap: 0")
+    _show_pane("details" if open_book_id else "books")
+    with narrow["row"]:
         with ui.card().classes("column colophon-pane-nav"):
-            ui.label("Library").classes("text-subtitle1")
+            heading("Library", 2).classes("text-subtitle1")
             ui.separator()
             with ui.scroll_area(on_scroll=_on_nav_scroll).classes("col"):
                 nav_container = ui.column().classes("w-full gap-0")
         ui.element("div").classes("colophon-resizer").tooltip("Drag to resize")
         with ui.card().classes("column colophon-pane-mid"):
             with ui.row().classes("items-center w-full no-wrap"):
-                middle_title = ui.label("Books").classes("text-subtitle1")
+                middle_title = heading("Books", 2).classes("text-subtitle1")
                 middle_filter = ui.row().classes("items-center q-gutter-xs q-ml-sm no-wrap")
                 ui.space()
                 middle_count = ui.label("").classes("text-caption colophon-muted")
             middle_toolbar = ui.column().classes("w-full gap-1 q-mt-xs")
-            ui.separator().classes("q-mt-xs")
+            ui.separator()
+            ui.element("div").props("id=colophon-books tabindex=-1")
             list_scroll = ui.scroll_area(on_scroll=_on_list_scroll).classes("col")
             with list_scroll:
                 list_container = ui.column().classes("w-full gap-0")
         ui.element("div").classes("colophon-resizer").tooltip("Drag to resize")
-        with ui.card().classes("col column"):
-            ui.label("Details").classes("text-subtitle1")
+        with ui.card().classes("col column colophon-pane-detail"):
+            heading("Details", 2).classes("text-subtitle1")
             # Primary save actions live here, OUTSIDE the scroll area, so they stay
             # visible no matter how far the fields scroll. (position:sticky is unreliable
             # inside Quasar's QScrollArea + nested tab panels, so this is structural.)

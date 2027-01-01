@@ -18,6 +18,23 @@ from colophon.ui.tabs import app_tabs
 from colophon.ui.theme import apply_theme, dark_mode_button, setup_dark_mode
 
 
+def name_control[E: ui.element](element: E, name: str) -> E:
+    """Give a control its accessible name. Assigns the attribute instead of going through `.props()`
+    with a string, because names carry tag and folder text and a quote in one could add a prop."""
+    element.props["aria-label"] = name
+    return element
+
+
+def heading(text: str, level: int) -> ui.label:
+    """A label that screen readers list as a heading, so a page can be skimmed by its structure."""
+    return ui.label(text).props(f"role=heading aria-level={level}")
+
+
+def outline_badge(label: str, tone: str) -> ui.badge:
+    """An outlined badge in one of the theme's checked text tones (see `BADGE_TEXT_LIGHT`)."""
+    return ui.badge(label).props("outline").classes(f"colophon-tone-{tone}")
+
+
 def brand_mark() -> None:
     """The Colophon emblem for the app header. Renders both tone variants; CSS shows
     the warm-ink mark on the light header and the warm-paper mark on the dark header
@@ -46,7 +63,7 @@ def page_header(
     dark = setup_dark_mode()
     with ui.header(elevated=True).classes("items-center q-px-md"):
         brand_mark()
-        ui.label(label).classes("text-h6 q-ml-sm text-weight-medium")
+        heading(label, 1).classes("text-h6 q-ml-sm text-weight-medium")
         app_tabs(controller, active)
         ui.space()
         yield
@@ -61,6 +78,7 @@ def jobs_indicator(controller: AppController) -> None:
     idle. A short poll keeps it live without a websocket push. The button and menu are persistent —
     only the inner list re-renders — so an open popover stays open while its progress updates."""
     btn = ui.button().props("flat dense round").classes("colophon-jobs-chip")
+    name_control(btn, "Active jobs")
     with btn:
         ui.spinner(size="sm", color="primary")
         badge = ui.badge("").props("floating color=primary rounded")
@@ -163,7 +181,7 @@ def page_section(title: str, subtitle: str | None = None) -> Iterator[None]:
     `with` body fills. Shared so every page groups content the same way (settings panels,
     stats blocks), instead of each page carrying its own near-identical section helper."""
     with ui.card().classes("w-full q-pa-md"):
-        ui.label(title).classes("text-subtitle1 text-weight-medium")
+        heading(title, 2).classes("text-subtitle1 text-weight-medium")
         if subtitle:
             ui.label(subtitle).classes("text-caption colophon-muted q-mb-xs")
         with ui.column().classes("w-full gap-3 q-mt-sm"):
