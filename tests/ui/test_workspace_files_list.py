@@ -315,3 +315,15 @@ async def test_space_on_a_file_checkbox_selects_it(loop_registered, library):  #
     key(7, " ", shift=True)
     await workspace.settle()
     assert _selected_count(workspace) == "5 selected"
+
+
+async def test_a_filename_cannot_add_props_to_its_checkbox(loop_registered, library):  # noqa: F811
+    # NiceGUI evaluates a prop named ':x' as JavaScript, so a quote in a filename must stay text.
+    controller, ids = library
+    hostile = 'x" :title="alert(1)" y=".mp3'
+    book = controller.get_book(ids["small"]).model_copy(deep=True)
+    book.source_files[0].path = book.source_folder / hostile
+    controller.ctx.books.upsert(book)
+    workspace = await _render(controller, open_book_id=ids["small"])
+    assert f"Select {hostile}" in [c._props.get("aria-label") for c in workspace._of("Checkbox")]
+    assert not any(k.startswith(":") for c in workspace._of("Checkbox") for k in c._props)

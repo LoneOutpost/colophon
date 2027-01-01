@@ -1255,9 +1255,11 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                             row_classes.append("colophon-file-selected")
                         with ui.item().classes(" ".join(row_classes)):
                             with ui.item_section().props("side"):
-                                ui.checkbox(value=sf.path in file_selection["paths"]).props(
-                                    f'dense aria-label="{_select_label(sf.path)}"'
-                                ).on(
+                                box = ui.checkbox(value=sf.path in file_selection["paths"])
+                                # Set directly, never through a props string: a quote in the name
+                                # could add a ':prop', which NiceGUI evaluates as JavaScript.
+                                box.props("dense").props["aria-label"] = _select_label(sf.path)
+                                box.on(
                                     "click", lambda e, p=sf.path: _on_file_click(e, p),
                                     args=["shiftKey"],
                                 ).on(
@@ -2063,15 +2065,17 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             if group.cause.kind == "folder":
                 path = group.cause.path
                 # click.stop: opening the Tree must not also toggle the group.
-                ui.button("Review folder", icon="account_tree").props(
-                    f'flat dense no-caps aria-label="Review folder {path.name}"'
-                ).on(
+                # aria-labels are set directly: in a props string, a quote in the folder name could
+                # add a ':prop', which NiceGUI evaluates as JavaScript.
+                review_btn = ui.button("Review folder", icon="account_tree").props("flat dense no-caps")
+                review_btn.props["aria-label"] = f"Review folder {path.name}"
+                review_btn.on(
                     "click.stop", lambda p=path: ui.navigate.to(folder_tree_url(p))
                 ).tooltip(str(path))
                 if group.phrase == FOLDER_NAME_PHRASE:
                     name_btn = ui.button(f'Use "{path.name}"', icon="drive_file_rename_outline")
-                    name_btn.props(f'flat dense no-caps aria-label="Use the folder name '
-                                   f'{path.name} as the author"')
+                    name_btn.props("flat dense no-caps")
+                    name_btn.props["aria-label"] = f"Use the folder name {path.name} as the author"
                     name_btn.on("click.stop", lambda p=path, btn=name_btn: _use_group_folder_name(p, btn))
                     name_btn.tooltip("Make the folder's name the author of every book under it")
         # A group's rows are built on first open, not up front: a big folder cause can hold

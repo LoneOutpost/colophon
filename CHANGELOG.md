@@ -18,6 +18,11 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   are offered again on the next match run. A source that fails three times in a
   row is skipped for the rest of the run.
 
+### Security
+
+- A file or folder name containing a quote can no longer inject JavaScript into
+  the Library page through a button or checkbox label.
+
 ## [0.1.0] - 2026-07-11
 
 First tagged release.
