@@ -535,6 +535,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             books = list(seen.values())
         elif kind == "check_matches":
             books = controller.books_to_check_matches(list(tree.all_books))
+        elif kind == "check_quality":
+            books = controller.books_to_check_quality(list(tree.all_books))
         elif kind == "author":
             node = next((a for a in tree.authors if a.name == key), None)
             # dedup by id: a book in two of this author's series is filed under each
@@ -2580,6 +2582,13 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         f"Check matches ({len(to_check)})", "rule", kind == "check_matches",
                         lambda: _set_scope("check_matches", None),
                         checkbox=_node_checkbox([b.id for b in to_check]),
+                    )
+                mixed = controller.books_to_check_quality(scoped)
+                if mixed:
+                    _nav_item(
+                        f"Check audio quality ({len(mixed)})", "graphic_eq", kind == "check_quality",
+                        lambda: _set_scope("check_quality", None),
+                        checkbox=_node_checkbox([b.id for b in mixed]),
                     )
                 if view["group_by"] == "phase":
                     universe = [b for b in tree.all_books if _in_folder(b)]

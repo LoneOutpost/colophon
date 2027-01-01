@@ -15,6 +15,16 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not mention is flagged, with a one-click fix that keeps the other authors.
   Dismissing either warning returns the book to its previous state.
 
+- A title that starts with a ripper's file code is flagged when the folder has the
+  clean title.
+
+### Changed
+
+- The Queue groups loose chapter files by folder, and lists a book with a wrong
+  title once instead of also listing that its folder disagrees.
+- Books whose files differ in audio quality moved from the Queue to their own
+  "Check audio quality" list.
+
 ### Fixed
 
 - Correcting a matched title or author by hand no longer lowers the identity

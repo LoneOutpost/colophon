@@ -11,7 +11,14 @@ import colophon.ui.workspace as ws
 from colophon.adapters.config import Config
 from colophon.app_context import AppContext
 from colophon.controller import AppController
-from colophon.core.models import BookUnit, SourceFile
+from colophon.core.models import (
+    BookState,
+    BookUnit,
+    Finding,
+    FindingCode,
+    FindingSeverity,
+    SourceFile,
+)
 from colophon.core.view_state import RestoredView
 from colophon.ui.graph_view import folder_tree_url
 from tests.ui.test_workspace_selection import _render, loop_registered  # noqa: F401
@@ -225,3 +232,26 @@ def _texts(element) -> list[str]:
             out.extend(_texts(child))
     return out
 
+
+
+async def test_audio_quality_is_its_own_list(loop_registered, tmp_path, monkeypatch):  # noqa: F811
+    ctx = AppContext.create(Config(
+        db_path=tmp_path / "db.sqlite", library_root=tmp_path / "lib",
+        scan_paths=[tmp_path / "ingest"],
+    ))
+    for title, mixed in (("Alpha", True), ("Bravo", False)):
+        book = BookUnit.new(source_folder=tmp_path / "ingest" / title)
+        book.title, book.authors, book.identity_confidence = title, ["Author A"], 70.0
+        book.state = BookState.IDENTIFIED
+        if mixed:
+            book.findings = [Finding(code=FindingCode.MIXED_QUALITY, severity=FindingSeverity.WARN,
+                                     detail="64 and 128 kbps")]
+        ctx.books.upsert(book)
+    workspace = await _render(AppController(ctx), restored=_queue_scope("check_quality"),
+                              monkeypatch=monkeypatch)
+    nav = [e.text for e in workspace._of("ItemLabel")]
+    assert "Check audio quality (1)" in nav
+    assert not any(t.startswith("Queue (") for t in nav)
+    titles = [e.text for e in workspace._of("Label") if "colophon-book-title" in e._classes]
+    assert titles == ["Alpha"]
+    ctx.close()
