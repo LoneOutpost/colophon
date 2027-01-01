@@ -73,6 +73,18 @@ _EXTENSION_MISMATCH = Guidance(
     (FixAction.FIX_EXTENSION, FixAction.ACKNOWLEDGE),
 )
 
+_SUSPECT_TITLE = Guidance(
+    "This title does not look like the book's real title. Find a source match or type the right "
+    "title, or dismiss this note if the title is correct.",
+    (FixAction.MATCHES, FixAction.ACKNOWLEDGE),
+)
+_UNBACKED_AUTHOR = Guidance(
+    "The matched source lists an author that this book's tags, folder and file names do not "
+    "mention. It may be an illustrator or translator. Remove the extra name, or dismiss this note "
+    "if they are a co-author.",
+    (FixAction.ACKNOWLEDGE,),
+)
+
 _BY_CODE: dict[FindingCode, Guidance] = {
     FindingCode.EMPTY_AUDIO: _CORRUPT,
     FindingCode.MIXED_WORKS: _MIXED,
@@ -86,6 +98,8 @@ _BY_CODE: dict[FindingCode, Guidance] = {
     FindingCode.MISSING_TRACKS: _MISSING_TRACKS,
     FindingCode.METADATA_CONFLICT: _METADATA_CONFLICT,
     FindingCode.EXTENSION_MISMATCH: _EXTENSION_MISMATCH,
+    FindingCode.SUSPECT_TITLE: _SUSPECT_TITLE,
+    FindingCode.UNBACKED_AUTHOR: _UNBACKED_AUTHOR,
 }
 
 
@@ -151,6 +165,8 @@ _FINDING_PHRASE: dict[FindingCode, str] = {
     FindingCode.STRUCTURE_UNCLEAR: "the folder layout is unclear",
     FindingCode.DUP_FORMAT: "the same book in two formats",
     FindingCode.DUP_EDITION: "two editions of one book",
+    FindingCode.SUSPECT_TITLE: "the title looks wrong",
+    FindingCode.UNBACKED_AUTHOR: "only the matched source lists one of the authors",
 }
 
 

@@ -311,8 +311,9 @@ def test_identity_ceiling_ignores_a_match_on_a_peripheral_field(tmp_path):
     assert identity_ceiling(book) == CEIL_LOCAL
 
 
-def test_a_confirmed_folder_author_scores_like_a_manual_one():
-    """The user confirmed the folder that supplied this author, so it is their word for it."""
+def test_a_confirmed_folder_author_weighs_as_much_as_a_manual_one():
+    """The user confirmed the folder that supplied this author, so it is their word for it. Only the
+    ceiling differs: typing a value into the book itself also lifts that, as a match would."""
     from pathlib import Path
 
     from colophon.core.confidence_axioms import ScoreCtx, score_identity
@@ -330,6 +331,27 @@ def test_a_confirmed_folder_author_scores_like_a_manual_one():
     confirmed = score_identity(book(Provenance.CONFIRMED_FOLDER.value), ScoreCtx()).score
     manual = score_identity(book(Provenance.MANUAL.value), ScoreCtx()).score
     graph = score_identity(book(Provenance.GRAPHING.value), ScoreCtx()).score
-    assert confirmed == manual
-    assert confirmed > graph
+    assert (source_weight(Provenance.CONFIRMED_FOLDER.value, None)
+            == source_weight(Provenance.MANUAL.value, None))
+    assert manual >= confirmed > graph
     assert confirmed <= 70.0   # still the local ceiling: the folder vouches for the author only
+
+
+def test_correcting_a_matched_author_by_hand_does_not_lower_the_score():
+    """Removing a wrong co-author the match added used to drop the book from 95 to 70: the edit
+    replaced the only match provenance, and the user's own word did not lift the ceiling."""
+    from pathlib import Path
+
+    from colophon.core.confidence_axioms import identity_ceiling
+    from colophon.core.models import Provenance
+
+    def book(prov: str) -> BookUnit:
+        b = BookUnit.new(source_folder=Path("/lib/Philip Jose Farmer/Dayworld"))
+        b.title, b.authors = "Dayworld", ["Philip José Farmer"]
+        b.provenance = {"authors": prov, "title": Provenance.DIRECTORY.value}
+        return b
+
+    matched, typed = book(Provenance.HARDCOVER.value), book(Provenance.MANUAL.value)
+    assert identity_ceiling(typed) == CEIL_MATCH
+    assert (score_identity(typed, ScoreCtx()).score
+            >= score_identity(matched, ScoreCtx()).score > 70.0)

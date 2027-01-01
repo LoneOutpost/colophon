@@ -6,8 +6,19 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Books whose title looks wrong are held for review instead of showing as
+  Identified: a title that is cut off, that is the author's name, or that is only
+  a series name or position. The title in the folder's name is offered as a fix.
+- A matched source that adds an author the book's tags, folder and file names do
+  not mention is flagged, with a one-click fix that keeps the other authors.
+  Dismissing either warning returns the book to its previous state.
+
 ### Fixed
 
+- Correcting a matched title or author by hand no longer lowers the identity
+  score.
 - Match scoring no longer treats a different volume of a series as agreement, so
   "Book 1" is not matched to "Book 2" when a preferred source only has the latter.
 - Match scoring recognizes the same book written differently: "Stand, The",

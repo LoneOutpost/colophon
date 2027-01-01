@@ -99,6 +99,8 @@ class FindingCode(StrEnum):
     MISSING_TRACKS = "missing_tracks"  # a hole in the book's numbered track sequence
     METADATA_CONFLICT = "metadata_conflict"  # embedded tags name a different book than the folder/path
     EXTENSION_MISMATCH = "extension_mismatch"  # the file's real container differs from its extension
+    SUSPECT_TITLE = "suspect_title"  # the title is cut off, the author's name, or a series position
+    UNBACKED_AUTHOR = "unbacked_author"  # a match added an author the book's own labels do not name
 
 
 # Findings whose remedy is fostering the folder into one subfolder per work.
@@ -120,6 +122,10 @@ SUPPRESSED_FINDINGS = frozenset({FindingCode.LOOSE_IN_AUTHOR})
 # control, so no in-app edit can fix it and attempting to persist would error. Structural findings
 # like MIXED_WORKS are deliberately absent — those are fixable in-app by splitting the folder.
 BLOCKING_FINDINGS = frozenset({FindingCode.EMPTY_AUDIO})
+
+# Findings that question the identity itself. While one is open the book is not identified or Ready,
+# however well its labels agree (see core/identity_doubts.py).
+IDENTITY_DOUBT_FINDINGS = frozenset({FindingCode.SUSPECT_TITLE, FindingCode.UNBACKED_AUTHOR})
 
 
 class Finding(_Base):
@@ -424,3 +430,9 @@ def active_findings(book: BookUnit) -> list[Finding]:
     """
     return [f for f in book.findings
             if not is_acknowledged(book, f) and f.code not in SUPPRESSED_FINDINGS]
+
+
+def has_identity_doubt(book: BookUnit) -> bool:
+    """True when an open finding questions the book's title or authors. A confirmation settles it."""
+    return not book.manually_confirmed and any(
+        f.code in IDENTITY_DOUBT_FINDINGS for f in active_findings(book))

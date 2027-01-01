@@ -23,6 +23,7 @@ from colophon.core.dirinfer import parse_scheme
 from colophon.core.filename_parser import compile_template
 from colophon.core.graph import DirectoryNode
 from colophon.core.graph_records import EdgeRecord, NodeRecord, graph_records
+from colophon.core.identity_doubts import refresh_identity_doubts
 from colophon.core.models import (
     WEAK_PROV,
     BookUnit,
@@ -777,6 +778,7 @@ def plan_scan_graph(
     # the weak stage may have moved fields, so re-derive state now that identity is complete
     # (else a locally-confident book would persist as NEEDS_REVIEW instead of IDENTIFIED).
     for unit in plan.units:
+        refresh_identity_doubts(unit)
         resync_state(unit)
         if unit.id in matched_ids:
             plan.existing_books += 1

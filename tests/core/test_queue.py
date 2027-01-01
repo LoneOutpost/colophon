@@ -278,3 +278,18 @@ def test_a_folder_name_conflict_groups_its_books_on_the_author_folder():
     assert group.label == ("3 books under Neal Stephenson: "
                            "the folder's name disagrees with its books' tags")
     assert len(group.books) == 3
+
+
+def test_a_doubted_title_is_listed_once_under_its_own_problem():
+    # The doubt is why the book is under review, so "identity unsure" would only repeat it.
+    f = Finding(code=FindingCode.SUSPECT_TITLE, severity=FindingSeverity.WARN, detail="x",
+                field="title", current="Fanny Flagg")
+    b = _book("/lib/a", state=BookState.NEEDS_REVIEW, findings=[f])
+    assert [r.phrase for r in _reasons(b)] == ["the title looks wrong"]
+
+
+def test_a_doubted_title_on_a_weak_identity_keeps_both_reasons():
+    f = Finding(code=FindingCode.SUSPECT_TITLE, severity=FindingSeverity.WARN, detail="x",
+                field="title", current="Fanny Flagg")
+    b = _book("/lib/a", state=BookState.NEEDS_REVIEW, identity=30.0, findings=[f])
+    assert [r.kind for r in _reasons(b)] == ["unsure", "finding"]

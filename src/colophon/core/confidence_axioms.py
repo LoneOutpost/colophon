@@ -334,6 +334,12 @@ def matched_identity_fields(book: BookUnit) -> list[str]:
     return [f for f in IDENTITY_FIELDS if book.provenance.get(f) in MATCH_PROV]
 
 
+def manual_identity_fields(book: BookUnit) -> list[str]:
+    """The identity fields the user typed. One is at least as good as a match on that field, so it
+    lifts the ceiling as far: correcting a value a match got wrong must not lower the score."""
+    return [f for f in IDENTITY_FIELDS if book.provenance.get(f) == Provenance.MANUAL.value]
+
+
 def identity_ceiling(book: BookUnit) -> float:
     """The most this book's identity score could justify, in [0, 1].
 
@@ -345,7 +351,7 @@ def identity_ceiling(book: BookUnit) -> float:
     """
     if book.manually_confirmed:
         return CEIL_MANUAL
-    if matched_identity_fields(book):
+    if matched_identity_fields(book) or manual_identity_fields(book):
         return CEIL_MATCH
     return CEIL_LOCAL
 
@@ -357,6 +363,9 @@ def cf_match_ceiling(book: BookUnit, ctx: ScoreCtx) -> list[Support | Cap]:  # c
     matched = matched_identity_fields(book)
     if matched:
         return [Cap(CEIL_MATCH, f"an external source match backs the {', '.join(matched)}")]
+    typed = manual_identity_fields(book)
+    if typed:
+        return [Cap(CEIL_MATCH, f"you entered the {', '.join(typed)}")]
     return []
 
 

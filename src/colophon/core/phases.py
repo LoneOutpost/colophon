@@ -8,7 +8,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from colophon.core.models import BookState, BookUnit, Phase, PhaseRecord, PhaseState
+from colophon.core.models import (
+    BookState,
+    BookUnit,
+    Phase,
+    PhaseRecord,
+    PhaseState,
+    has_identity_doubt,
+)
 
 _ORDER = list(Phase)
 LOCAL = (Phase.SEARCH, Phase.CATEGORIZE, Phase.IDENTIFY)
@@ -83,6 +90,8 @@ def derive_state(
     if (state_of(book, Phase.IDENTIFY) is PhaseState.FRESH
             or state_of(book, Phase.MATCH) is PhaseState.FRESH):
         has_identity = bool(book.authors) or bool(book.series)
+        if has_identity_doubt(book):
+            return BookState.NEEDS_REVIEW   # the title or an author looks wrong; a person decides
         if book.manually_confirmed or (book.confidence >= ready_threshold and has_identity):
             return BookState.READY          # source-verified or user-confirmed
         if has_identity and book.identity_confidence >= identity_threshold:
