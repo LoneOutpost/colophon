@@ -117,7 +117,7 @@ from colophon.core.phases import (
 )
 from colophon.core.progress import step
 from colophon.core.provenance import provenance_label, provenance_tooltip
-from colophon.core.queue import Queue, build_queue, check_matches, nearest_classified
+from colophon.core.queue import Queue, build_queue, check_matches, check_quality, nearest_classified
 from colophon.core.quickmatch import (
     IdentifyPlan,
     IdentifySummary,
@@ -2332,6 +2332,10 @@ class AppController:
         return self._queue_memo(("check", threshold), books,
                                 lambda pool: check_matches(pool, threshold))
 
+    def books_to_check_quality(self, books: list[BookUnit] | None = None) -> list[BookUnit]:
+        """Books whose files differ in audio quality, by title. Memoized."""
+        return self._queue_memo(("quality",), books, check_quality)
+
     def acknowledge_finding(self, book: BookUnit, key: str) -> None:
         """Dismiss ONE advisory finding so a re-scan won't resurface it.
 
@@ -2345,6 +2349,18 @@ class AppController:
             resync_state(book, ready_threshold=self.ctx.config.review_threshold)
             book.touch()
             self.ctx.books.upsert(book)
+
+    def dismiss_repeat(self, books: list[BookUnit], key: str) -> None:
+        """Keep every book of a repeated set as it is. `key` is `Repeat.key`, which names the set,
+        so another copy appearing later is asked about again."""
+        for book in books:
+            self.acknowledge_finding(book, key)
+
+    def can_combine(self, books: list[BookUnit]) -> bool:
+        """Whether combining their folder would join exactly these books and no other."""
+        folders = {b.source_folder for b in books}
+        return len(folders) == 1 and (
+            {b.id for b in self.folder_books(next(iter(folders)))} == {b.id for b in books})
 
     def apply_finding_suggestion(self, book: BookUnit, key: str) -> BookUnit:
         """Fix a conflict finding with the folder's value: write `suggested` into the finding's field

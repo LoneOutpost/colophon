@@ -115,6 +115,12 @@ def _title_words(title: str) -> list[str]:
     ]
 
 
+def title_key(title: str | None) -> str:
+    """`title` reduced to what identifies the book, for finding equal titles. Equal keys are the
+    titles `title_similarity` scores 1.0. Empty when there is nothing to compare."""
+    return " ".join(_title_words(_GENERIC_SUBTITLE_RE.sub("", title or "") or title or ""))
+
+
 def _volume(title: str) -> int | None:
     """The volume a title names: a marked number anywhere ("Book 2"), else a number closing the main
     title or the whole title ("What If? 2"). A title that is only a number ("1984") names none."""

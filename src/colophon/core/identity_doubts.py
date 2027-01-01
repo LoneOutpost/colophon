@@ -33,6 +33,7 @@ from colophon.core.textlist import join_list
 _SERIES_POSITION = re.compile(
     r"^(?P<name>.*?)[\s,:\-(]*\b(?:book|bk|volume|vol)\b\.?\s*#?\s*\d+(?:\.\d+)?\)?$", re.IGNORECASE)
 _ENDS_IN_SERIES = re.compile(r"\bseries$", re.IGNORECASE)
+_FILE_CODE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9]{3,}$")
 # Below this length a title followed by more letters is likelier a different word than a cut one.
 _MIN_CUT_LENGTH = 10
 # How alike two spellings of one name are ("Fanny Flagg", "Fannie Flagg"), given the same surname.
@@ -53,6 +54,14 @@ def _is_author_name(title: str, book: BookUnit) -> bool:
                 and SequenceMatcher(None, key, author).ratio() >= _SAME_NAME):
             return True
     return False
+
+
+def _has_file_code(title: str, folder_title: str | None) -> bool:
+    """A ripper's file code in front of the title the folder gives ("LFCH1a Cold.Hit"). The folder
+    has to confirm the rest, since a real title can start the same way ("U2 by U2")."""
+    code, _, rest = title.partition(" ")
+    return bool(folder_title and _FILE_CODE.match(code)
+                and canonical_words(rest) == canonical_words(folder_title))
 
 
 def _is_series_name(title: str, book: BookUnit) -> bool:
@@ -117,6 +126,8 @@ def _title_doubt(book: BookUnit) -> Finding | None:
         problem, suggested = "is a position in a series", _folder_title(book)
     elif _is_series_name(title, book):
         problem, suggested = "is the series name", _folder_title(book)
+    elif _has_file_code(title, _folder_title(book)):
+        problem, suggested = "starts with a file code", _folder_title(book)
     elif (title.count("(") > title.count(")") or title.count("[") > title.count("]")
           or _cut_mid_word(title, book)):
         problem, suggested = "looks cut off at the end", _fuller_folder_title(title, book)

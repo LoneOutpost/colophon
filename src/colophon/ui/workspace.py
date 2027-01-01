@@ -139,6 +139,8 @@ _QUEUE_ICON: dict[str, tuple[str, str]] = {
     "unsure": ("help_outline", "warning"),
     "finding": ("warning_amber", "warning"),
     "weak": ("trending_down", "warning"),
+    "copies": ("content_copy", "warning"),
+    "parts": ("call_split", "warning"),
 }
 _STATE_BADGE: dict[BookState, tuple[str, str]] = {
     BookState.DETECTED: ("Detected", "neutral"),
@@ -543,6 +545,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             books = list(seen.values())
         elif kind == "check_matches":
             books = controller.books_to_check_matches(list(tree.all_books))
+        elif kind == "check_quality":
+            books = controller.books_to_check_quality(list(tree.all_books))
         elif kind == "author":
             node = next((a for a in tree.authors if a.name == key), None)
             # dedup by id: a book in two of this author's series is filed under each
@@ -2027,6 +2031,26 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         await _accept_folder_name(
             button, path.name, lambda: controller.accept_folder_name(path), follow)
 
+    def _keep_repeat(group) -> None:
+        controller.dismiss_repeat(group.books, group.dismiss_key)
+        ui.notify(f"Kept as separate books: {group.books[0].title}")
+        repaint(list=True, nav=True, status=True)
+
+    def _repeat_actions(group) -> None:
+        """What settles copies or parts of one book: join the parts, or leave them as they are.
+        Removing a copy is left to the book itself, where its files are in view."""
+        title = group.books[0].title
+        if group.kind == "parts" and controller.can_combine(group.books):
+            combine_btn = ui.button("Combine", icon="merge").props("flat dense no-caps")
+            combine_btn.props["aria-label"] = f"Combine the parts of {title} into one book"
+            combine_btn.on("click.stop", lambda: combine_folder_dialog(
+                controller, group.cause.path,
+                on_done=lambda: repaint(list=True, nav=True, status=True)))
+        keep = "Keep both" if len(group.books) == 2 else "Keep all"
+        keep_btn = ui.button(keep, icon="done").props("flat dense no-caps")
+        keep_btn.props["aria-label"] = f"{keep} entries for {title}"
+        keep_btn.on("click.stop", lambda: _keep_repeat(group))
+
     def _render_queue_group(group) -> None:
         if group.cause.kind == "book" and len(group.books) == 1:
             _queue_view["entries"].append((group, None))
@@ -2056,6 +2080,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     name_btn.props["aria-label"] = f"Use the folder name {path.name} as the author"
                     name_btn.on("click.stop", lambda p=path, btn=name_btn: _use_group_folder_name(p, btn))
                     name_btn.tooltip("Make the folder's name the author of every book under it")
+            if group.dismiss_key:
+                _repeat_actions(group)
         # A group's rows are built on first open, not up front: a big folder cause can hold
         # hundreds of books, and every collapsed row would still cost its DOM.
         built = {"done": False}
@@ -2562,6 +2588,13 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         f"Check matches ({len(to_check)})", "rule", kind == "check_matches",
                         lambda: _set_scope("check_matches", None),
                         checkbox=_node_checkbox([b.id for b in to_check]),
+                    )
+                mixed = controller.books_to_check_quality(scoped)
+                if mixed:
+                    _nav_item(
+                        f"Check audio quality ({len(mixed)})", "graphic_eq", kind == "check_quality",
+                        lambda: _set_scope("check_quality", None),
+                        checkbox=_node_checkbox([b.id for b in mixed]),
                     )
                 if view["group_by"] == "phase":
                     universe = [b for b in tree.all_books if _in_folder(b)]
