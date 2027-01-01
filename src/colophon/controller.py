@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 from collections import Counter
@@ -82,6 +83,7 @@ from colophon.core.models import (
     has_identity_doubt,
     new_batch_id,
 )
+from colophon.core.name_variants import MergeSuggestion, suggest_merges
 from colophon.core.navigator import (
     DirectoryListing,
     DirEntry,
@@ -2062,6 +2064,20 @@ class AppController:
 
     def merge_catalog_entries(self, kind: str, sources: list[str], target: str) -> CatalogResult:
         return self._catalog_apply(kind, {s: target for s in sources})
+
+    _SEPARATE_NAMES = "separate_names"   # app_state key: the merge suggestions the user turned down
+
+    def merge_suggestions(self, kind: str) -> list[MergeSuggestion]:
+        """Catalog entries of `kind` that look like one name written two ways, minus those the user
+        keeps separate. Confirm one with `merge_catalog_entries(kind, names, target)`."""
+        return suggest_merges(self.ctx.books.list_all(), kind, self._separate_names())
+
+    def dismiss_merge_suggestion(self, key: str) -> None:
+        """Keep a suggestion's names separate. Another form of the name asks again."""
+        self.ctx.state.set(self._SEPARATE_NAMES, json.dumps(sorted({*self._separate_names(), key})))
+
+    def _separate_names(self) -> set[str]:
+        return set(json.loads(self.ctx.state.get(self._SEPARATE_NAMES) or "[]"))
 
     def delete_catalog_entry(self, kind: str, name: str) -> CatalogResult:
         return self._catalog_apply(kind, {name: None})
