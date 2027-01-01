@@ -33,6 +33,8 @@ _SERIES_PAREN = re.compile(r"\(\s*.+?#?\s*\d", re.IGNORECASE)
 # _PLACEHOLDER/_TRACK_PREFIX patterns miss.
 _MARKER_WORD = re.compile(
     r"^(?:track|disc|disk|cd|chapter|chap|volume|vol|part|side)\s*\d*$", re.IGNORECASE)
+# One chapter of a book, named as a file: "Ch 02 Monday", "12 Ch 11 Monday-Evening", "Chapter 3".
+_CHAPTER_FILE = re.compile(r"^(?:\d{1,3}[\s._-]+)?(?:chapter|chap|ch)[\s._-]*\d{1,3}\b", re.IGNORECASE)
 # A narrator credit line written into the Artist tag: the whole value is a credit, not a name.
 _NARRATOR_CREDIT = re.compile(r"^(?:narrated|read|performed)\s+by\b", re.IGNORECASE)
 
@@ -63,6 +65,11 @@ def is_structural_marker(value: str | None) -> bool:
     v = value.strip()
     return (len(v) == 1 or is_placeholder_title(v) or bool(_TRACK_PREFIX.match(v))
             or is_index_title(v) or bool(_MARKER_WORD.match(v)))
+
+
+def is_chapter_file_name(stem: str) -> bool:
+    """A file named as one chapter of a book, whatever its chapter is called."""
+    return bool(_CHAPTER_FILE.match(stem.strip()))
 
 
 def is_junk_title(value: str | None) -> bool:

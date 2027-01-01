@@ -96,6 +96,8 @@ def test_a_title_missing_its_start_offers_the_folders_full_title():
     # The folder spells the author without the middle initial, which is not a second title.
     ("Lost Regiment Series", ("William R. Forstchen",),
      "William Forstchen.-.The Lost Regiment Bk08.-.Men of War", "The Lost Regiment", "Men of War"),
+    ("LFCH1a Cold.Hit", ("Linda Fairstein",), "Linda Fairstein.-.Alexandra Cooper Bk03.-.Cold Hit",
+     "Alexandra Cooper", "Cold Hit"),                      # a ripper's file code in front
     # Nothing to offer: two possible titles, or a folder about something else.
     ("Dark Series Book 7", ("Christine Feehan",), "Dark Dream - Dark Curse", None, None),
     ("rides a Dread Legion", ("Raymond Feist",), "New Downloads", None, None),
@@ -172,3 +174,8 @@ def test_refresh_is_idempotent_and_retracts_a_settled_doubt_with_its_dismissal()
     b.authors, b.provenance["authors"] = ["Philip José Farmer"], "manual"
     refresh_identity_doubts(b)
     assert b.findings == [] and b.acknowledged_findings == []
+
+
+def test_a_code_in_front_is_only_a_problem_when_the_folder_has_the_rest():
+    assert _codes(_book("LFCH1a Cold.Hit", ("Linda Fairstein",), folder="lib/Linda Fairstein")) == []
+    assert _codes(_book("U2 by U2", ("U2",), folder="lib/U2 by U2")) == []

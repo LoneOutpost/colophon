@@ -19,6 +19,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A matched source that adds an author the book's tags, folder and file names do
   not mention is flagged, with a one-click fix that keeps the other authors.
   Dismissing either warning returns the book to its previous state.
+- A title that starts with a ripper's file code is flagged when the folder has the
+  clean title.
 
 ### Changed
 
@@ -28,6 +30,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A book row shows its first genre and a count of the rest.
 - Escape closes a dialog when nothing in it has changed. It stays open when
   there are edits, a running job, or results that have not been applied.
+- The Queue groups loose chapter files by folder, and lists a book with a wrong
+  title once instead of also listing that its folder disagrees.
+- Books whose files differ in audio quality moved from the Queue to their own
+  "Check audio quality" list.
 
 ### Fixed
 

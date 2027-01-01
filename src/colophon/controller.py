@@ -117,7 +117,7 @@ from colophon.core.phases import (
 )
 from colophon.core.progress import step
 from colophon.core.provenance import provenance_label, provenance_tooltip
-from colophon.core.queue import Queue, build_queue, check_matches, nearest_classified
+from colophon.core.queue import Queue, build_queue, check_matches, check_quality, nearest_classified
 from colophon.core.quickmatch import (
     IdentifyPlan,
     IdentifySummary,
@@ -2331,6 +2331,10 @@ class AppController:
         threshold = self.ctx.config.review_threshold
         return self._queue_memo(("check", threshold), books,
                                 lambda pool: check_matches(pool, threshold))
+
+    def books_to_check_quality(self, books: list[BookUnit] | None = None) -> list[BookUnit]:
+        """Books whose files differ in audio quality, by title. Memoized."""
+        return self._queue_memo(("quality",), books, check_quality)
 
     def acknowledge_finding(self, book: BookUnit, key: str) -> None:
         """Dismiss ONE advisory finding so a re-scan won't resurface it.
