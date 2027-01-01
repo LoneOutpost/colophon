@@ -6,6 +6,23 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Match scoring no longer treats a different volume of a series as agreement, so
+  "Book 1" is not matched to "Book 2" when a preferred source only has the latter.
+- Match scoring recognizes the same book written differently: "Stand, The",
+  "King, Stephen", a generic subtitle such as "A Novel", and a subtitle stored in
+  a separate field.
+- A metadata source that is down or rate limited is reported as unavailable
+  instead of "no match". Books left undecided by an outage are not changed and
+  are offered again on the next match run. A source that fails three times in a
+  row is skipped for the rest of the run.
+
+### Security
+
+- A file or folder name containing a quote can no longer inject JavaScript into
+  the Library page through a button or checkbox label.
+
 ## [0.1.0] - 2026-07-11
 
 First tagged release.

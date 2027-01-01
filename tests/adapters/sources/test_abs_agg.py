@@ -1,7 +1,8 @@
 import httpx
+import pytest
 
 from colophon.adapters.sources.abs_agg import AbsAggSource, discover_providers
-from colophon.core.sources import SourceQuery
+from colophon.core.sources import SourceQuery, SourceUnavailable
 
 
 def _source(handler, provider="hardcover", label="Hardcover") -> AbsAggSource:
@@ -63,16 +64,18 @@ async def test_search_without_title_returns_empty():
     assert await src.search(SourceQuery(author="x")) == []
 
 
-async def test_search_non_200_returns_empty():
+async def test_search_server_error_reports_the_source_unavailable():
     src = _source(lambda r: httpx.Response(500, text="boom"))
-    assert await src.search(SourceQuery(title="anything")) == []
+    with pytest.raises(SourceUnavailable):
+        await src.search(SourceQuery(title="anything"))
 
 
-async def test_search_http_error_returns_empty():
+async def test_search_transport_error_reports_the_source_unavailable():
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("down")
 
-    assert await _source(handler).search(SourceQuery(title="x")) == []
+    with pytest.raises(SourceUnavailable):
+        await _source(handler).search(SourceQuery(title="x"))
 
 
 async def test_partial_match_missing_optional_fields():

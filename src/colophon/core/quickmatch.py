@@ -12,7 +12,8 @@ class QuickMatchProposal(_Base):
 
     `results` carries every gathered candidate so the apply phase can re-score
     the updated book without re-querying the sources. `best` is None when no
-    source returned a candidate.
+    source returned a candidate. `unavailable` names the sources that could not
+    answer, so the candidates may be incomplete.
     """
 
     book: BookUnit
@@ -20,6 +21,7 @@ class QuickMatchProposal(_Base):
     results: list[SourceResult] = []  # noqa: RUF012 - pydantic field default, copied per instance
     confidence: float = 0.0
     author_inferred: bool = False
+    unavailable: list[str] = []  # noqa: RUF012 - pydantic field default, copied per instance
 
 
 class QuickMatchSummary(_Base):
@@ -38,6 +40,7 @@ class IdentifyPlan(_Base):
     threshold: float = 0.0
     to_apply: int = 0
     to_review: int = 0
+    unchecked: int = 0  # not confident, and a source was down: left for the next run
     skipped: int = 0
 
 
@@ -46,4 +49,5 @@ class IdentifySummary(_Base):
 
     auto_matched: int = 0
     routed_to_review: int = 0
+    unchecked: int = 0
     batch_id: str = ""

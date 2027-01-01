@@ -84,13 +84,13 @@ async def test_at_a_glance_offers_the_same_fix(loop_registered, conflicted):  # 
 
 
 @pytest.fixture
-def misnamed(tmp_path: Path):
-    """A 'Neal Stephenson' folder whose books' tags all elect 'Top 100 Sci-Fi Books', scanned."""
+def misnamed(tmp_path: Path, request):
+    """A 'Neal Stephenson' folder (or the name given by an indirect parameter) whose books' tags all elect 'Top 100 Sci-Fi Books', scanned."""
     ingest = tmp_path / "ingest"
     ctx = AppContext.create(Config(
         db_path=tmp_path / "db.sqlite", library_root=tmp_path / "lib", scan_paths=[ingest],
     ))
-    author = ingest / "Neal Stephenson"
+    author = ingest / getattr(request, "param", "Neal Stephenson")
     for title in ("Cryptonomicon", "Anathem"):
         folder = author / f"Neal Stephenson.-.{title}"
         folder.mkdir(parents=True)
@@ -153,3 +153,16 @@ async def test_at_a_glance_offers_the_folder_name_too(loop_registered, misnamed)
                          GenericEventArguments(sender=glance, client=glance.client, args={}))
     await workspace.settle()
     assert _all_take_the_folder_name(controller, books)
+
+
+@pytest.mark.parametrize("misnamed", ['Neal" :title="alert(1)" Stephenson'], indirect=True)
+async def test_a_folder_name_cannot_add_props_to_the_queue_buttons(
+    loop_registered, misnamed, monkeypatch,  # noqa: F811
+):
+    # NiceGUI evaluates a prop named ':x' as JavaScript, so a quote in a folder name must stay text.
+    controller, author, _books = misnamed
+    workspace = await _render(controller, restored=_queue_scope(), monkeypatch=monkeypatch)
+    buttons = [workspace.button("Review folder"), workspace.button(f'Use "{author.name}"')]
+    assert [b._props["aria-label"] for b in buttons] == [
+        f"Review folder {author.name}", f"Use the folder name {author.name} as the author"]
+    assert not any(k.startswith(":") for b in buttons for k in b._props)

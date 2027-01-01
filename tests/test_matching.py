@@ -1,8 +1,8 @@
 import asyncio
 
 from colophon.core.models import BookUnit, SeriesRef
-from colophon.core.sources import SourceQuery, SourceResult
-from colophon.services.matching import gather_matches, query_for_book
+from colophon.core.sources import SourceQuery, SourceResult, SourceUnavailable
+from colophon.services.matching import SourceBreaker, gather_matches, query_for_book
 
 
 class _OkSource:
@@ -46,20 +46,21 @@ def test_query_for_book_none_when_fields_absent(tmp_path):
 
 def test_gather_matches_skips_failing_source():
     ok = _OkSource("ok", [SourceResult(provider="ok", title="Dune")])
-    results = asyncio.run(gather_matches([_BoomSource(), ok], SourceQuery(title="Dune")))
-    assert [r.provider for r in results] == ["ok"]
+    gathered = asyncio.run(gather_matches([_BoomSource(), ok], SourceQuery(title="Dune")))
+    assert [r.provider for r in gathered.results] == ["ok"]
+    assert gathered.unavailable == ["boom"]
 
 
 def test_gather_matches_flattens_all_sources():
     a = _OkSource("a", [SourceResult(provider="a", title="A")])
     b = _OkSource("b", [SourceResult(provider="b", title="B1"), SourceResult(provider="b", title="B2")])
-    results = asyncio.run(gather_matches([a, b], SourceQuery(title="x")))
+    results = asyncio.run(gather_matches([a, b], SourceQuery(title="x"))).results
     assert {r.provider for r in results} == {"a", "b"}
     assert len(results) == 3
 
 
 def test_gather_matches_empty_when_no_sources():
-    results = asyncio.run(gather_matches([], SourceQuery(title="x")))
+    results = asyncio.run(gather_matches([], SourceQuery(title="x"))).results
     assert results == []
 
 
@@ -120,3 +121,44 @@ def test_query_for_book_cleans_title(tmp_path):
     b.authors = ["Stephen King"]
     q = query_for_book(b)
     assert q.title == "The Gunslinger"
+
+
+class _DownSource:
+    def __init__(self, name="down"):
+        self.name = name
+        self.calls = 0
+        self.down = True
+
+    async def search(self, query):
+        self.calls += 1
+        if self.down:
+            raise SourceUnavailable("HTTP 503")
+        return []
+
+
+async def _ask(source, breaker, times):
+    return [await gather_matches([source], SourceQuery(title="x"), breaker=breaker) for _ in range(times)]
+
+
+async def test_breaker_stops_asking_a_source_after_three_outages_in_a_row():
+    src, breaker = _DownSource(), SourceBreaker()
+    answers = await _ask(src, breaker, 5)
+    assert src.calls == 3
+    assert all(a.unavailable == ["down"] for a in answers)   # a skipped source is still reported
+
+
+async def test_breaker_resets_when_the_source_answers():
+    src, breaker = _DownSource(), SourceBreaker()
+    await _ask(src, breaker, 2)
+    src.down = False
+    await _ask(src, breaker, 1)
+    src.down = True
+    await _ask(src, breaker, 2)
+    assert src.calls == 5
+
+
+async def test_breaker_leaves_other_sources_alone():
+    down, ok, breaker = _DownSource(), _OkSource("ok", [SourceResult(provider="ok")]), SourceBreaker()
+    for _ in range(5):
+        gathered = await gather_matches([down, ok], SourceQuery(title="x"), breaker=breaker)
+    assert len(gathered.results) == 1

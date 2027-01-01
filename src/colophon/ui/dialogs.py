@@ -25,7 +25,8 @@ from colophon.core.models import BookState, BookUnit
 from colophon.core.normalize import normalize_name
 from colophon.core.pathscheme import sample_target
 from colophon.core.phases import LOCAL
-from colophon.core.sources import SourceResult
+from colophon.core.quickmatch import QuickMatchProposal
+from colophon.core.sources import SourceResult, SourceUnavailable
 from colophon.core.triage import has_blocking_error, has_weak_identity, is_ready_to_persist
 from colophon.services.editing import EMBEDDED_SOURCE_FIELDS
 from colophon.services.ingest import ScanOptions, ScanScope
@@ -656,12 +657,17 @@ def compare_dialog(
 
         async def run_search() -> None:
             show_searching()
+            state["unavailable"] = False
             try:
                 results = await controller.search_matches(
                     book, title=state["title"], author=state["author"],
                     series=state["series"], asin=state["asin"],
                     isbn=state["isbn"], source_name=state["service"],
                 )
+            except SourceUnavailable as exc:
+                logger.warning(f"match search: source {state['service']} unavailable: {exc}")
+                state["unavailable"] = True
+                results = []
             except Exception:
                 logger.exception("search_matches failed")
                 results = []
@@ -681,7 +687,11 @@ def compare_dialog(
                         "text-caption colophon-muted"
                     )
                 if not matches:
-                    ui.label("No matches found").classes("colophon-muted q-pa-sm")
+                    ui.label(
+                        f"{service_label.get(state['service'], 'The source')} could not be reached. "
+                        "Try again in a few minutes."
+                        if state.get("unavailable") else "No matches found"
+                    ).classes("colophon-muted q-pa-sm")
                 with ui.list().props("dense").classes("w-full"):
                     for m in matches[:10]:
                         with ui.item(on_click=lambda result=m: show_picker(result)).props("clickable"):
@@ -965,7 +975,7 @@ async def quick_match_dialog(
                         ui.icon("block").classes("text-grey-5 q-mr-sm")
                         with ui.column().classes("gap-0"):
                             ui.label(cur)
-                            ui.label("no match").classes("text-caption colophon-muted")
+                            ui.label(miss_caption(p, controller.source_label)).classes("text-caption colophon-muted")
                     return
                 with ui.row().classes("w-full items-center no-wrap"):
                     box = ui.checkbox(
@@ -1362,6 +1372,13 @@ async def scan_dialog(
         show_options()
 
 
+def miss_caption(proposal: QuickMatchProposal, source_label: Callable[[str], str]) -> str:
+    """Why a proposal has no candidate: the sources had none, or some could not be asked."""
+    if not proposal.unavailable:
+        return "no match"
+    return f"not checked ({', '.join(source_label(n) for n in proposal.unavailable)} unavailable)"
+
+
 async def match_dialog(
     controller: AppController, *, refresh_all: Callable[[], None], selected_ids: set[str],
     on_review_weak: Callable[[], None],
@@ -1439,13 +1456,20 @@ async def match_dialog(
                 dialog.close()
 
             def _progress(book_id: str, kind: str) -> None:
-                log.update(book_id, "match found" if kind == "ok" else "no match", kind=kind)
+                # An outage is a failure too, so Retry failed covers it.
+                status = {"ok": "match found", "unavailable": "source unavailable"}.get(kind, "no match")
+                log.update(book_id, status, kind="ok" if kind == "ok" else "fail")
 
             def _summary(plan) -> str:
-                no_match = sum(1 for p in plan.proposals if p.best is None)
+                no_match = sum(1 for p in plan.proposals if p.best is None and not p.unavailable)
                 parts = [f"{plan.to_apply} auto-matched", f"{plan.to_review} review"]
                 if no_match:
                     parts.append(f"{no_match} no match")
+                if plan.unchecked:
+                    down = sorted({
+                        controller.source_label(n) for p in plan.proposals for n in p.unavailable
+                    })
+                    parts.append(f"{plan.unchecked} not checked ({', '.join(down)} unavailable)")
                 if plan.skipped:
                     parts.append(f"{plan.skipped} skipped")
                 return "  ·  ".join(parts)
@@ -1464,7 +1488,8 @@ async def match_dialog(
                 _safe_ui(refresh_all)
                 _safe_ui(lambda: ui.notify(
                     f"Matched {summary.auto_matched} book(s); "
-                    f"{summary.routed_to_review} unsure",
+                    f"{summary.routed_to_review} unsure"
+                    + (f"; {summary.unchecked} left to match again later" if summary.unchecked else ""),
                     actions=actions,
                 ))
 

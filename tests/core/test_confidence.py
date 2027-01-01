@@ -334,3 +334,48 @@ def test_book_with_author_is_not_inferred():
         SourceResult(provider="openlibrary", title="The Gunslinger", authors=["Stephen King"]),
     ]
     assert score_identification(book, results).author_inferred is False
+
+
+def _two_providers(title, author):
+    return [SourceResult(provider=p, title=title, authors=[author]) for p in ("audnexus", "openlibrary")]
+
+
+_AUTH = {"audnexus": 0, "openlibrary": 1}
+
+
+def test_authority_never_prefers_another_volume_over_the_right_one():
+    book = _book(title="The Expanse Book 1", authors=["James S. A. Corey"])
+    right = SourceResult(provider="openlibrary", title="The Expanse Book 1", authors=["James S. A. Corey"])
+    wrong = SourceResult(provider="audnexus", title="The Expanse Book 2", authors=["James S. A. Corey"])
+    assert score_identification(book, [wrong, right], authority=_AUTH).best is right
+
+
+def test_agreeing_sources_on_another_volume_stay_below_the_review_threshold():
+    book = _book(title="What If?", authors=["Randall Munroe"])
+    out = score_identification(book, _two_providers("What If? 2", "Randall Munroe"), authority=_AUTH)
+    assert out.confidence < 75
+
+
+def test_reordered_title_and_author_reach_the_review_threshold():
+    book = _book(title="Stand, The", authors=["King, Stephen"])
+    out = score_identification(book, _two_providers("The Stand", "Stephen King"), authority=_AUTH)
+    assert out.confidence >= 75
+
+
+def test_subtitle_field_is_compared_with_a_subtitle_in_the_title():
+    book = _book(title="Sapiens: A Brief History of Humankind", authors=["Yuval Noah Harari"])
+    results = [
+        SourceResult(provider=p, title="Sapiens", subtitle="A Brief History of Humankind",
+                     authors=["Yuval Noah Harari"])
+        for p in ("audnexus", "openlibrary")
+    ]
+    assert score_identification(book, results, authority=_AUTH).confidence >= 75
+
+
+def test_author_consensus_unites_spellings_of_one_author():
+    book = _book(title="The Stand", authors=[])
+    out = score_identification(book, [
+        SourceResult(provider="audnexus", title="The Stand", authors=["Stephen King"]),
+        SourceResult(provider="openlibrary", title="Stand, The", authors=["King, Stephen"]),
+    ])
+    assert out.author_inferred

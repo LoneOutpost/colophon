@@ -1,7 +1,8 @@
 import httpx
+import pytest
 
 from colophon.adapters.sources.audnexus import AudnexusSource
-from colophon.core.sources import SourceQuery
+from colophon.core.sources import SourceQuery, SourceUnavailable
 
 _BOOK = {  # api.audnex.us /books/{asin} shape
     "asin": "B002V1A0WE",
@@ -110,7 +111,8 @@ async def test_retries_on_transport_error_then_gives_up(monkeypatch):
     src = _source(handler)
     # neutralize backoff so the test is instant (auto-restored by monkeypatch)
     monkeypatch.setattr(src._book_get.__func__.retry, "wait", tenacity.wait_none())
-    assert await src.search(SourceQuery(asin="B0")) == []
+    with pytest.raises(SourceUnavailable):
+        await src.search(SourceQuery(asin="B0"))
     assert calls["n"] == 3
 
 
@@ -234,3 +236,28 @@ async def test_bad_asin_without_a_title_returns_empty():
 
     src = _source(handler)
     assert await src.search(SourceQuery(asin="0306406152")) == []   # nothing to fall back to
+
+
+async def test_catalog_outage_reports_the_source_unavailable():
+    src = _source(lambda req: httpx.Response(503))
+    with pytest.raises(SourceUnavailable):
+        await src.search(SourceQuery(title="Dune"))
+
+
+async def test_partial_book_outage_keeps_the_books_that_resolved():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.audible.com":
+            return httpx.Response(200, json={"products": [{"asin": "GOOD"}, {"asin": "BAD"}]})
+        return httpx.Response(503 if request.url.path.endswith("BAD") else 200, json=_BOOK)
+
+    assert len(await _source(handler).search(SourceQuery(title="Dune"))) == 1
+
+
+async def test_all_books_failing_reports_the_source_unavailable():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.audible.com":
+            return httpx.Response(200, json={"products": [{"asin": "A1"}, {"asin": "A2"}]})
+        return httpx.Response(429)
+
+    with pytest.raises(SourceUnavailable):
+        await _source(handler).search(SourceQuery(title="Dune"))
