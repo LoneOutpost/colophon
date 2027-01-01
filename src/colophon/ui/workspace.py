@@ -1406,10 +1406,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
 
             def _reprobe(b=book) -> None:
                 if controller.reprobe_book(b):
-                    ui.notify("Re-probed — the file now reads")
+                    ui.notify("The file can be read now")
                 else:
                     ui.notify(
-                        "Still no readable audio — replace the file first", type="warning"
+                        "Still no readable audio. Replace the file first.", type="warning"
                     )
                 refresh_list()
                 show_detail(b.id)

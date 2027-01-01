@@ -28,8 +28,11 @@ def _files(book: BookUnit) -> str:
 
 
 def repeat_notes(books: Sequence[BookUnit]) -> list[str]:
-    """One caption per book: its folder, or its files when the books share a folder."""
-    folders = [b.source_folder for b in books]
-    if len(set(folders)) < len(folders):
+    """One caption per book: its folder, its files when the books share one folder, or both when only
+    some of them do."""
+    folders = list(dict.fromkeys(b.source_folder for b in books))
+    if len(folders) == 1:
         return [_files(b) for b in books]
-    return [f"In {end}" for end in _distinct_ends(folders)]
+    place = dict(zip(folders, _distinct_ends(folders), strict=True))
+    shared = len(folders) < len(books)
+    return [f"In {place[b.source_folder]}" + (f", {_files(b)}" if shared else "") for b in books]

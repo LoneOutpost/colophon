@@ -29,3 +29,10 @@ def test_parts_in_one_folder_are_told_apart_by_their_files():
 
 def test_a_book_without_files_still_has_a_note():
     assert repeat_notes([_book("/l/Dune"), _book("/l/Dune", "d1")]) == ["No files", "1 file: d1.mp3"]
+
+
+def test_two_files_in_one_folder_and_a_copy_elsewhere_show_folder_and_file():
+    assert repeat_notes([
+        _book("/l/Dune", "Dune"), _book("/l/Dune", "Dune full"), _book("/l/Backup/Dune", "Dune"),
+    ]) == ["In l/Dune, 1 file: Dune.mp3", "In l/Dune, 1 file: Dune full.mp3",
+           "In Backup/Dune, 1 file: Dune.mp3"]
