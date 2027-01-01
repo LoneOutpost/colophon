@@ -255,3 +255,71 @@ async def test_audio_quality_is_its_own_list(loop_registered, tmp_path, monkeypa
     titles = [e.text for e in workspace._of("Label") if "colophon-book-title" in e._classes]
     assert titles == ["Alpha"]
     ctx.close()
+
+
+def _repeated(tmp_path, folders, stems):
+    """Two Dune entries, one per (folder, stem)."""
+    ctx = AppContext.create(Config(
+        db_path=tmp_path / "db.sqlite", library_root=tmp_path / "lib",
+        scan_paths=[tmp_path / "ingest"],
+    ))
+    for n, (folder, stem) in enumerate(zip(folders, stems, strict=True)):
+        src = tmp_path / "ingest" / folder
+        src.mkdir(parents=True, exist_ok=True)
+        (src / f"{stem}.mp3").write_bytes(b"")
+        book = BookUnit.new(source_folder=src)
+        book.id = f"dune-{n}"
+        book.title, book.authors, book.identity_confidence = "Dune", ["Frank Herbert"], 70.0
+        book.state = BookState.IDENTIFIED
+        book.source_files = [SourceFile(path=src / f"{stem}.mp3", size=9, duration_seconds=60.0,
+                                        ext="mp3")]
+        ctx.books.upsert(book)
+    return ctx
+
+
+def _click_stop(workspace, button) -> None:
+    listener = next(v for v in button._event_listeners.values() if v.type == "click.stop")
+    handle_event(listener.handler,
+                 GenericEventArguments(sender=button, client=workspace._client, args={}))
+
+
+async def test_copies_can_be_kept_which_clears_the_group(
+    loop_registered, tmp_path, monkeypatch,  # noqa: F811
+):
+    ctx = _repeated(tmp_path, ("Dune", "Dune again"), ("Dune", "Dune"))
+    controller = AppController(ctx)
+    workspace = await _render(controller, restored=_queue_scope(), monkeypatch=monkeypatch)
+    assert "Dune: 2 copies with identical files" in workspace.labels()
+    assert not any(b.text == "Combine" for b in workspace._of("Button"))   # copies are not parts
+    _click_stop(workspace, workspace.button("Keep both"))
+    await workspace.settle()
+    assert "Dune: 2 copies with identical files" not in workspace.labels()
+    assert controller.review_queue().groups == []
+    ctx.close()
+
+
+async def test_parts_of_one_book_offer_to_combine_the_folder(
+    loop_registered, tmp_path, monkeypatch,  # noqa: F811
+):
+    ctx = _repeated(tmp_path, ("Dune", "Dune"), ("Dune 01", "Dune 02"))
+    asked: list[Path] = []
+    monkeypatch.setattr(ws, "combine_folder_dialog", lambda _c, folder, **_kw: asked.append(folder))
+    workspace = await _render(AppController(ctx), restored=_queue_scope(), monkeypatch=monkeypatch)
+    assert "Dune: one book listed in 2 parts" in workspace.labels()
+    _click_stop(workspace, workspace.button("Combine"))
+    assert asked == [tmp_path / "ingest" / "Dune"]
+    ctx.close()
+
+
+async def test_combine_is_not_offered_when_the_folder_holds_another_book(
+    loop_registered, tmp_path, monkeypatch,  # noqa: F811
+):
+    # Combining works on a whole folder, so it would swallow the third book too.
+    ctx = _repeated(tmp_path, ("Dune", "Dune"), ("Dune 01", "Dune 02"))
+    other = BookUnit.new(source_folder=tmp_path / "ingest" / "Dune")
+    other.id, other.title, other.authors = "other", "Emma", ["Jane Austen"]
+    ctx.books.upsert(other)
+    workspace = await _render(AppController(ctx), restored=_queue_scope(), monkeypatch=monkeypatch)
+    assert "Dune: one book listed in 2 parts" in workspace.labels()
+    assert not any(b.text == "Combine" for b in workspace._of("Button"))
+    ctx.close()

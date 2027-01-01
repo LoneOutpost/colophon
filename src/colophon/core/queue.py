@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from colophon.core.duplicates import Repeat, find_repeats
 from colophon.core.guidance import TITLE_CONFLICT_PREFIX, finding_phrase, finding_scope
 from colophon.core.metadata_quality import is_chapter_file_name
 from colophon.core.models import (
@@ -31,7 +32,7 @@ from colophon.core.models import (
 from colophon.core.phases import DEFAULT_IDENTITY_THRESHOLD
 from colophon.core.triage import confidence_bucket, has_blocking_error, weak_identity_reason
 
-ReasonKind = Literal["blocked", "unsure", "finding", "weak"]
+ReasonKind = Literal["blocked", "unsure", "finding", "weak", "copies", "parts"]
 KindOf = Callable[[Path], str]   # a folder's classified kind in the maintained graph, "" when none
 
 _ENTITY_KINDS = frozenset({"author", "series", "franchise"})
@@ -67,6 +68,7 @@ class QueueGroup:
     phrase: str
     cause: Cause
     books: list[BookUnit] = field(default_factory=list)
+    dismiss_key: str | None = None   # set when the group can be dismissed as a whole
 
     @property
     def label(self) -> str:
@@ -74,6 +76,8 @@ class QueueGroup:
             n = len(self.books)
             phrase = self.phrase if n == 1 else self.phrase.replace("file", "files", 1)
             return f"{self.cause.path.name}: {n} {phrase}"
+        if self.kind in ("copies", "parts"):
+            return f"{self.books[0].title}: {self.phrase}"
         if self.cause.kind == "folder" and len(self.books) > 1:
             n = len(self.books)
             return f"{n} books under {self.cause.path.name}: {self.phrase}"
@@ -207,12 +211,24 @@ def queue_reasons(book: BookUnit, *, root: Path, kind_of: KindOf) -> list[QueueR
     return reasons
 
 
+def _repeat_group(repeat: Repeat) -> QueueGroup:
+    """Copies or parts of one book. Parts point at the folder that holds them all."""
+    first = repeat.books[0]
+    cause = _book_cause(first)
+    if repeat.kind == "parts":
+        folders = {b.source_folder for b in repeat.books}
+        cause = Cause("folder", first.source_folder if len(folders) == 1
+                      else first.source_folder.parent)
+    return QueueGroup(repeat.kind, repeat.summary, cause, list(repeat.books), repeat.key)
+
+
 def build_queue(books: Iterable[BookUnit], *, root_for: Callable[[Path], Path],
                 kind_of: KindOf) -> Queue:
     """Group every queued book by (reason, problem, cause). Blocked groups first, then the biggest
     causes: one folder fix that clears twelve books outranks twelve one-off fixes."""
     groups: dict[tuple[str, str, Cause], QueueGroup] = {}
     queued: set[str] = set()
+    books = list(books)
     for book in books:
         reasons = queue_reasons(book, root=root_for(book.source_folder), kind_of=kind_of)
         for reason in dict.fromkeys(reasons):
@@ -220,7 +236,10 @@ def build_queue(books: Iterable[BookUnit], *, root_for: Callable[[Path], Path],
             group = groups.setdefault(key, QueueGroup(reason.kind, reason.phrase, reason.cause))
             group.books.append(book)
             queued.add(book.id)
-    ordered = sorted(groups.values(),
+    # Unlike the reasons above, this is about the set, so confirming one book does not settle it.
+    repeats = [_repeat_group(r) for r in find_repeats(books)]
+    queued.update(b.id for g in repeats for b in g.books)
+    ordered = sorted([*groups.values(), *repeats],
                      key=lambda g: (g.kind != "blocked", -len(g.books), g.label))
     return Queue(groups=ordered, book_count=len(queued))
 

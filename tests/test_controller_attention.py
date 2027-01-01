@@ -200,3 +200,32 @@ def test_upgrading_legacy_findings_structures_them_and_carries_the_dismissal(tmp
     assert album.suggested == "Porterhouse Blue"
     assert stored.acknowledged_findings == [album.key]   # the dismissal followed the new wording
     assert ctrl.upgrade_legacy_findings() == 0           # idempotent
+
+
+def test_combining_the_parts_of_a_split_book_leaves_one_whole_book(tmp_path):
+    """Cold Mountain as the real library held it: files 01-15 and 16-30 in one folder, two books."""
+    ctx = _ctx(tmp_path)
+    ctrl = AppController(ctx)
+    folder = tmp_path / "ingest" / "Charles Frazier" / "Cold Mountain"
+    folder.mkdir(parents=True)
+    for part, numbers in enumerate((range(1, 16), range(16, 31)), 1):
+        book = BookUnit.new(source_folder=folder)
+        book.id = f"part-{part}"
+        book.title, book.authors = "Cold Mountain", ["Charles Frazier"]
+        book.source_files = []
+        for n in numbers:
+            path = folder / f"Cold Mountain {n:02}.mp3"
+            path.write_bytes(b"")
+            book.source_files.append(
+                SourceFile(path=path, size=n, duration_seconds=1800.0, ext="mp3"))
+        ctx.books.upsert(book)
+    [group] = [g for g in ctrl.review_queue().groups if g.kind == "parts"]
+    assert ctrl.can_combine(group.books)
+
+    ctrl.combine_folder(group.cause.path)
+
+    [whole] = ctrl.folder_books(folder)
+    assert whole.title == "Cold Mountain"
+    assert [sf.path.stem[-2:] for sf in whole.source_files] == [f"{n:02}" for n in range(1, 31)]
+    assert not any(g.kind in ("parts", "copies") for g in ctrl.review_queue().groups)
+    ctx.close()

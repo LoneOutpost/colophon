@@ -2350,6 +2350,18 @@ class AppController:
             book.touch()
             self.ctx.books.upsert(book)
 
+    def dismiss_repeat(self, books: list[BookUnit], key: str) -> None:
+        """Keep every book of a repeated set as it is. `key` is `Repeat.key`, which names the set,
+        so another copy appearing later is asked about again."""
+        for book in books:
+            self.acknowledge_finding(book, key)
+
+    def can_combine(self, books: list[BookUnit]) -> bool:
+        """Whether combining their folder would join exactly these books and no other."""
+        folders = {b.source_folder for b in books}
+        return len(folders) == 1 and (
+            {b.id for b in self.folder_books(next(iter(folders)))} == {b.id for b in books})
+
     def apply_finding_suggestion(self, book: BookUnit, key: str) -> BookUnit:
         """Fix a conflict finding with the folder's value: write `suggested` into the finding's field
         as a manual edit (the detail editor's Save path, so it is undoable), then acknowledge it.
