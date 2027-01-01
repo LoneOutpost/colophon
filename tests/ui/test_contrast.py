@@ -61,3 +61,24 @@ def test_muted_text_passes_both_modes():
 def test_control_border_passes_both_modes():
     assert _ratio(BORDER_LIGHT, SURFACE_LIGHT) >= 3.0
     assert _ratio(BORDER_DARK, SURFACE_DARK) >= 3.0
+
+
+def test_outlined_state_badge_text_passes_both_modes():
+    # An outline badge is coloured text on the card, so the fill colours above do not vouch for it.
+    from colophon.ui.theme import BADGE_TEXT_DARK, BADGE_TEXT_LIGHT
+
+    assert set(BADGE_TEXT_LIGHT) == set(BADGE_TEXT_DARK) == {
+        "neutral", "positive", "warning", "negative", "info"}
+    for tone, colour in BADGE_TEXT_LIGHT.items():
+        assert _ratio(colour, SURFACE_LIGHT) >= 4.5, f"{tone} fails on the light surface"
+    for tone, colour in BADGE_TEXT_DARK.items():
+        assert _ratio(colour, SURFACE_DARK) >= 4.5, f"{tone} fails on the dark surface"
+
+
+def test_every_book_state_badge_uses_a_checked_tone():
+    from colophon.core.models import BookState
+    from colophon.ui.theme import BADGE_TEXT_LIGHT
+    from colophon.ui.workspace import _STATE_BADGE
+
+    assert set(_STATE_BADGE) == set(BookState)
+    assert {tone for _label, tone in _STATE_BADGE.values()} <= set(BADGE_TEXT_LIGHT)

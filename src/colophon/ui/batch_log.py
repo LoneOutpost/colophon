@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 from nicegui import ui
 
+from colophon.ui.chrome import escape_presses, hold_open
+
 
 @dataclass(frozen=True)
 class BatchItem:
@@ -58,7 +60,7 @@ class BatchLog:
             self._progress = ui.label("").classes("text-caption colophon-muted")
             self._progress_fail = ui.label("").classes("text-caption text-negative")
         self._progress_row.set_visibility(False)
-        self._actions = ui.row().classes("w-full items-center q-gutter-sm q-mt-sm")
+        self._actions = hold_open(ui.row().classes("w-full items-center q-gutter-sm q-mt-sm"))
 
     def update(self, item_id: str, status: str, *, kind: str) -> None:
         if item_id not in self._kinds:
@@ -88,6 +90,7 @@ class BatchLog:
         return out
 
     def cancel_action(self, on_cancel: Callable[[], None]) -> None:
+        hold_open(self._actions)
         self._actions.clear()
         with self._actions:
             ui.button("Cancel", icon="stop", on_click=on_cancel).props("flat")
@@ -103,8 +106,11 @@ class BatchLog:
     ) -> None:
         """Replace the action row: summary + each `extra` (label, icon, on_click) button +
         Retry failed (when on_retry is set and there are failed items) + Close. Handlers may
-        be async (NiceGUI awaits a returned coroutine)."""
+        be async (NiceGUI awaits a returned coroutine). Escape then presses Close, unless an
+        `extra` button is there: those act on results that closing would throw away."""
         self._progress_row.set_visibility(False)  # the summary below supersedes the live line
+        if not extra:
+            self._actions.props(remove="data-hold")
         self._actions.clear()
         with self._actions:
             ui.label(summary).classes("text-body2 q-mr-auto self-center")
@@ -113,4 +119,4 @@ class BatchLog:
             failed = self.failed_ids()
             if on_retry is not None and failed:
                 ui.button(retry_label, icon="replay", on_click=lambda f=failed: on_retry(f))
-            ui.button("Close", on_click=on_close).props("flat")
+            escape_presses(ui.button("Close", on_click=on_close).props("flat"))

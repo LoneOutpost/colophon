@@ -14,7 +14,7 @@ from colophon.controller import AppController
 from colophon.core.duplicate_check import DuplicateDestination
 from colophon.core.perf import span
 from colophon.services.cleanup import CleanupCandidate, CleanupReport
-from colophon.ui.chrome import page_body, page_header, page_section, page_toolbar
+from colophon.ui.chrome import name_control, page_body, page_header, page_section, page_toolbar
 from colophon.ui.dialogs import busy, modal
 from colophon.ui.filter_input import filter_input
 
@@ -515,10 +515,10 @@ def render_manage(controller: AppController, initial_kind: str | None = None,
     def _entry_row(entry) -> None:
         with ui.item():
             with ui.item_section().props("avatar"):
-                ui.checkbox(
+                name_control(ui.checkbox(
                     value=entry.name in _selected(),
                     on_change=lambda e, n=entry.name: _toggle_select(n, e.value),
-                ).props("dense")
+                ).props("dense"), f"Select {entry.name}")
             with ui.item_section():
                 ui.item_label(entry.name)
             with ui.item_section().props("side"):

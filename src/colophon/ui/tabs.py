@@ -24,6 +24,6 @@ def app_tabs(controller: AppController, active: str) -> None:
         for label, route, key in tabs:
             btn = ui.button(label, on_click=lambda r=route: ui.navigate.to(r)).props("flat no-caps")
             if key == active:
-                btn.props("color=primary").classes("text-weight-medium")
+                btn.props("color=primary aria-current=page").classes("text-weight-medium")
             else:
-                btn.props("color=grey-7")
+                btn.classes("colophon-tab")

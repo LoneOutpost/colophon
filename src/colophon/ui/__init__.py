@@ -39,6 +39,9 @@ def _audio_mime(path: Path) -> str:
 def create_app(controller: AppController) -> None:
     # Serve bundled static assets (self-hosted fonts, etc.) so the UI works offline.
     app.add_static_files("/assets", str(Path(__file__).parent / "assets"))
+    # Shared, so it is in the first HTML of every page. A script tag added after the browser connects
+    # (where the async pages build their content) is inserted but never runs.
+    ui.add_head_html('<script src="/assets/dialog_escape.js" defer></script>', shared=True)
 
     @app.on_startup
     def _watch_the_loop() -> None:

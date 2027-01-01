@@ -11,7 +11,7 @@ from colophon.controller import AppController
 from colophon.core.normalize import NORMALIZABLE_FIELDS
 from colophon.core.pathscheme import sample_target
 from colophon.core.tokens import TOKENS
-from colophon.ui.chrome import page_body, page_header, page_section, page_toolbar
+from colophon.ui.chrome import name_control, page_body, page_header, page_section, page_toolbar
 
 logger = logging.getLogger(__name__)
 
@@ -57,9 +57,9 @@ def _secret_input(label: str, value: str, field: str) -> ui.input:
         eye.props(f"icon={'visibility' if shown['on'] else 'visibility_off'}")
 
     with inp.add_slot("append"):
-        eye = ui.button(icon="visibility_off", on_click=_toggle).props(
+        eye = name_control(ui.button(icon="visibility_off", on_click=_toggle).props(
             "flat dense round size=sm"
-        ).tooltip("Show / hide")
+        ), f"Show or hide {label}").tooltip("Show / hide")
     return inp
 
 
@@ -84,7 +84,7 @@ def _token_reference() -> None:
         "number and just `The Way of Kings` without one. A group drops if any token inside is "
         "empty; use `[[` and `]]` for literal brackets. Conditional groups are not valid in the "
         "scan patterns above."
-    ).classes("text-caption text-grey")
+    ).classes("text-caption colophon-muted")
 
 
 def render_settings(controller: AppController) -> None:
@@ -329,7 +329,7 @@ def render_settings(controller: AppController) -> None:
                 sorted(cfg.accepted_genres), value=list(cfg.accepted_genres),
                 multiple=True, new_value_mode="add-unique", label="Accepted genres",
             ).props("use-chips use-input dense").classes("w-full")
-            ui.label("Synonym mapping (from → to)").classes("text-caption text-grey q-mt-sm")
+            ui.label("Synonym mapping (from → to)").classes("text-caption colophon-muted q-mt-sm")
             mapping_rows: list[tuple] = []
             mapping_box = ui.column().classes("w-full")
 
@@ -339,10 +339,10 @@ def render_settings(controller: AppController) -> None:
                     to_in = ui.input("to", value=to).props("dense").classes("col")
                     entry = (frm_in, to_in, row)
                     mapping_rows.append(entry)
-                    ui.button(
+                    name_control(ui.button(
                         icon="close",
                         on_click=lambda e=entry: (e[2].delete(), mapping_rows.remove(e)),
-                    ).props("flat dense round")
+                    ).props("flat dense round"), "Remove this genre mapping")
 
             for _frm, _to in sorted(cfg.genre_mapping.items()):
                 _add_mapping_row(_frm, _to)
@@ -379,19 +379,21 @@ def render_settings(controller: AppController) -> None:
             with sources_box:
                 for i, row in enumerate(source_rows):
                     with ui.row().classes("w-full items-center no-wrap q-gutter-sm"):
-                        cb = ui.checkbox(value=row["enabled"]).props("dense")
+                        cb = name_control(
+                            ui.checkbox(value=row["enabled"]).props("dense"), f"Use {row['label']}"
+                        )
                         cb.on_value_change(
                             lambda e, r=row: _set_enabled(r, e.value)
                         )
                         ui.label(row["label"]).classes("col")
-                        ui.button(
+                        name_control(ui.button(
                             icon="keyboard_arrow_up",
                             on_click=lambda _e, idx=i: _move(idx, -1),
-                        ).props("flat dense round").set_enabled(i > 0)
-                        ui.button(
+                        ).props("flat dense round"), f"Move {row['label']} up").set_enabled(i > 0)
+                        name_control(ui.button(
                             icon="keyboard_arrow_down",
                             on_click=lambda _e, idx=i: _move(idx, 1),
-                        ).props("flat dense round").set_enabled(
+                        ).props("flat dense round"), f"Move {row['label']} down").set_enabled(
                             i < len(source_rows) - 1
                         )
 
