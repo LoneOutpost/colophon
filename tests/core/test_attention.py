@@ -92,3 +92,10 @@ def test_an_unstructured_folder_name_conflict_offers_no_folder_name():
     [item] = attention_items(_book(), [_folder_name(field=None, current=None, suggested=None,
                                                     source=None)])
     assert FixAction.USE_FOLDER_NAME not in item.actions
+
+
+def test_an_unbacked_author_offers_the_backed_authors():
+    f = Finding(code=FindingCode.UNBACKED_AUTHOR, severity=FindingSeverity.WARN, detail="x",
+                field="authors", current="A, B", suggested="A", source="hardcover")
+    [item] = attention_items(_book(authors=["A", "B"]), [f])
+    assert item.actions == (FixAction.USE_SUGGESTED, FixAction.ACKNOWLEDGE)

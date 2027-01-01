@@ -24,7 +24,9 @@ from colophon.core.models import (
     BookUnit,
     Finding,
     active_findings,
+    has_identity_doubt,
 )
+from colophon.core.phases import DEFAULT_IDENTITY_THRESHOLD
 from colophon.core.triage import confidence_bucket, has_blocking_error, weak_identity_reason
 
 ReasonKind = Literal["blocked", "unsure", "finding", "weak"]
@@ -155,7 +157,11 @@ def queue_reasons(book: BookUnit, *, root: Path, kind_of: KindOf) -> list[QueueR
     # A confirmation settles everything but a blocking error; a finished or skipped book is done.
     if book.manually_confirmed or book.state in _SETTLED_STATES:
         return reasons
-    if book.state is BookState.NEEDS_REVIEW:
+    # A doubted title or author is listed below as its own finding. Repeating the book as "unsure"
+    # would say nothing new unless the identity is weak as well.
+    only_doubted = (has_identity_doubt(book)
+                    and book.identity_confidence >= DEFAULT_IDENTITY_THRESHOLD)
+    if book.state is BookState.NEEDS_REVIEW and not only_doubted:
         # Blame what is actually weak. Only a folder-supplied field points at a folder; a book whose
         # author came from its tags is unsure for its own reasons (a publisher read as its title,
         # say), and confirming the folder above it would change nothing.
