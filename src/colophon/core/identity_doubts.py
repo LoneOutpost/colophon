@@ -27,6 +27,7 @@ from colophon.core.models import (
 )
 from colophon.core.normalize import canonical_words, normalize_key
 from colophon.core.people import split_people
+from colophon.core.textlist import join_list
 
 # A title that is only a place in a series: "Book 7", or a name in front of one ("Dark Series Book 7").
 _SERIES_POSITION = re.compile(
@@ -153,7 +154,7 @@ def _author_doubt(book: BookUnit) -> Finding | None:
         return None
     return Finding(code=FindingCode.UNBACKED_AUTHOR, severity=FindingSeverity.WARN,
                    detail=f'only {source} lists {", ".join(extra)} as an author',
-                   field="authors", current=", ".join(book.authors), suggested=", ".join(kept),
+                   field="authors", current=", ".join(book.authors), suggested=join_list(kept),
                    source=source)
 
 

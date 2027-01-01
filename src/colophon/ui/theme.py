@@ -29,8 +29,8 @@ PAGE_LIGHT = "#f6f1ea"
 # Outlined badges are coloured TEXT on the card surface, so they need text-contrast colours of their
 # own: the fills above are tuned for white text on them, and read under 4.5:1 on the dark surface.
 BADGE_TEXT_LIGHT = {
-    "neutral": MUTED_LIGHT, "positive": POSITIVE, "warning": WARNING, "negative": "#c81e1e",
-    "info": "#0369a1",
+    "neutral": MUTED_LIGHT, "positive": "#136f35", "warning": "#9a4508", "negative": "#b91c1c",
+    "info": "#075985",
 }
 BADGE_TEXT_DARK = {
     "neutral": MUTED_DARK, "positive": "#6cc287", "warning": "#e9a23b", "negative": "#f58a82",
@@ -226,10 +226,15 @@ body.body--dark { color: #ece4d8; }
   .q-header > .text-h6 { font-size: 1rem; }
   .q-footer { padding-block: 0; }
 }
+.colophon-detail-aside { flex: 0 0 120px; }
 @media (max-width: 599px) {
   /* The cover column beside the fields leaves them under 150px; put the fields below it. */
   .colophon-detail-body { flex-wrap: wrap; }
   .colophon-detail-body > .col { flex: 1 1 100%; }
+  /* A small cover with its badges beside it, so the title and any warning show without scrolling. */
+  .colophon-detail-aside { flex: 1 1 100%; flex-direction: row; }
+  .colophon-detail-aside > .rounded { width: 48px !important; height: 72px !important; }
+  .colophon-detail-aside > .rounded > .q-icon { font-size: 24px; }
 }
 /* Quasar paints tab panels white, a box of a second colour inside the warm card. */
 .q-tab-panels { background: transparent; }
@@ -289,6 +294,14 @@ body.body--dark { color: #ece4d8; }
 }
 .colophon-attention { border: 1px solid rgba(180, 83, 9, .38);
   border-radius: 8px; padding: 8px 10px; background: rgba(180, 83, 9, .06); }
+.colophon-attention-item { display: flex; align-items: flex-start; gap: 8px; padding-block: 4px; }
+.colophon-attention-item > .q-icon { flex: none; margin-top: 2px; }
+.colophon-attention-item > .nicegui-column { flex: 1; min-width: 0; }
+.colophon-attention-item + .colophon-attention-item { margin-top: 8px; padding-top: 12px;
+  border-top: 1px solid var(--colophon-line); }
+/* A fix can carry a whole title. It wraps as text beside its icon. */
+.colophon-attention-item .q-btn { padding: 4px 8px; }
+.colophon-attention-item .q-btn__content { flex-wrap: nowrap; text-align: left; }
 /* Files list (batch reorder). Two strengths of the SAME tonal wash, not two different
    devices: a filter match gets the faint tint, a selected row the stronger one, so
    "matches the filter" and "matched and chosen" read as one scale rather than as two
@@ -336,6 +349,8 @@ body.body--dark { color: #ece4d8; }
 /* Cap wide explanatory tooltips so a multi-sentence hint wraps into a readable
    column instead of stretching across the viewport. */
 .colophon-tip { max-width: 22rem; }
+/* Quasar's tooltip grey puts its text at 4.41:1. */
+.q-tooltip { background: #5f5a53; }
 /* Header brand mark: the Colophon emblem, tone-swapped by theme (warm ink on the
    light paper header, warm paper on the dark header) so it reads on either surface. */
 .colophon-brand { height: calc(var(--colophon-header-h) - 0.9rem); width: auto; display: inline-block; vertical-align: middle; }

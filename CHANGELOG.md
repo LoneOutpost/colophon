@@ -26,11 +26,17 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   open from a "Filters" button that counts how many are active, and sorting is a
   menu beside it.
 - A book row shows its first genre and a count of the rest.
+- A book's warnings look the same on the Details and At a Glance tabs. The button
+  that fixes one says what it will do, such as "Remove Don Punchatz" or
+  "Use folder title", and "Acknowledge" is now "Dismiss".
+- The warning icon in the Books list says what is wrong with the book.
 - Escape closes a dialog when nothing in it has changed. It stays open when
   there are edits, a running job, or results that have not been applied.
 
 ### Fixed
 
+- Removing an author that only the matched source lists keeps the other authors
+  separate. With two or more left, they were saved as one name.
 - Status badges, tabs, captions and destructive buttons meet the 4.5:1 text
   contrast requirement in light and dark mode.
 - An unknown view in a `/graph` link opens the default view instead of a blank

@@ -75,6 +75,23 @@ def test_outlined_state_badge_text_passes_both_modes():
         assert _ratio(colour, SURFACE_DARK) >= 4.5, f"{tone} fails on the dark surface"
 
 
+def _over(rgba: str, surface: str) -> str:
+    """The solid colour a translucent wash makes on `surface`."""
+    *rgb, alpha = (float(v) for v in rgba.removeprefix("rgba(").removesuffix(")").split(","))
+    base = (int(surface[i : i + 2], 16) for i in (1, 3, 5))
+    return "#" + "".join(f"{round(c * alpha + b * (1 - alpha)):02x}" for c, b in zip(rgb, base, strict=True))
+
+
+def test_outlined_state_badge_text_passes_on_a_selected_row():
+    from colophon.ui.theme import _DARK_VARS, _LIGHT_VARS, BADGE_TEXT_DARK, BADGE_TEXT_LIGHT
+
+    for tones, variables, surface in ((BADGE_TEXT_LIGHT, _LIGHT_VARS, SURFACE_LIGHT),
+                                      (BADGE_TEXT_DARK, _DARK_VARS, SURFACE_DARK)):
+        selected = _over(variables["colophon-sel"], surface)
+        for tone, colour in tones.items():
+            assert _ratio(colour, selected) >= 4.5, f"{tone} {colour} fails on {selected}"
+
+
 def test_every_book_state_badge_uses_a_checked_tone():
     from colophon.core.models import BookState
     from colophon.ui.theme import BADGE_TEXT_LIGHT

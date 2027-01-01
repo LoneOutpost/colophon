@@ -110,8 +110,8 @@ def test_a_title_the_user_typed_is_never_questioned():
 
 
 def _dayworld(**kw):
-    return _book(authors=("Philip José Farmer", "Don Punchatz"), author_prov="hardcover",
-                 **{"folder": "Farmer/Dayworld", "artist": "Philip Jose Farmer", **kw})
+    return _book(**{"authors": ("Philip José Farmer", "Don Punchatz"), "author_prov": "hardcover",
+                    "folder": "Farmer/Dayworld", "artist": "Philip Jose Farmer", **kw})
 
 
 def test_an_author_only_the_source_names_is_flagged_with_the_backed_authors():
@@ -172,3 +172,12 @@ def test_refresh_is_idempotent_and_retracts_a_settled_doubt_with_its_dismissal()
     b.authors, b.provenance["authors"] = ["Philip José Farmer"], "manual"
     refresh_identity_doubts(b)
     assert b.findings == [] and b.acknowledged_findings == []
+
+
+def test_the_backed_authors_are_offered_in_the_form_the_author_field_is_edited_in():
+    # Applying the suggestion saves it through the author field, which separates people with ";".
+    # Joined with commas, two authors were saved as one.
+    [f] = identity_doubts(_dayworld(
+        authors=("Philip José Farmer", "Piers Anthony", "Don Punchatz"),
+        artist="Philip Jose Farmer & Piers Anthony"))
+    assert f.suggested == "Philip José Farmer; Piers Anthony"
