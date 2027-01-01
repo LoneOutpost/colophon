@@ -56,6 +56,7 @@ from colophon.core.graph_resolve import (
 )
 from colophon.core.graph_view import grouping_cohort
 from colophon.core.guidance import upgrade_legacy_conflict
+from colophon.core.identity_doubts import refresh_identity_doubts
 from colophon.core.jobs import Job
 from colophon.core.known_entity import build_known_series
 from colophon.core.library_graph import (
@@ -78,6 +79,7 @@ from colophon.core.models import (
     Provenance,
     _Base,
     active_findings,
+    has_identity_doubt,
     new_batch_id,
 )
 from colophon.core.navigator import (
@@ -893,6 +895,7 @@ class AppController:
                 # whole-root re-derives diverge).
                 book.title_corroboration = book_title_verdict(book).verdict
                 book.identity_confidence = book_identity_confidence(book, recon, root)
+                refresh_identity_doubts(book)
                 resync_state(book, ready_threshold=self.ctx.config.review_threshold)
                 rederived[book.id] = book
         return rederived, graph_writes
@@ -2338,6 +2341,8 @@ class AppController:
         """
         if key not in book.acknowledged_findings:
             book.acknowledged_findings = [*book.acknowledged_findings, key]
+            # Dismissing a title or author doubt releases the book it was holding for review.
+            resync_state(book, ready_threshold=self.ctx.config.review_threshold)
             book.touch()
             self.ctx.books.upsert(book)
 
@@ -2764,8 +2769,10 @@ class AppController:
         )
         if ready or complete:
             mark(book, Phase.MATCH, PhaseState.FRESH)
+        # The match may have just added the author or title that looks wrong.
+        refresh_identity_doubts(book)
         resync_state(book, ready_threshold=self.ctx.config.review_threshold)
-        return ready
+        return ready and not has_identity_doubt(book)
 
     def _authority_map(self) -> dict[str, int]:
         """provider name -> authority rank (0 = most authoritative), from the

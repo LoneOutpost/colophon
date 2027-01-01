@@ -9,6 +9,7 @@ from colophon.core.models import (
     BookState,
     BookUnit,
     active_findings,
+    has_identity_doubt,
 )
 
 # Provenances that mean "inferred, not asserted" — the identity is a guess.
@@ -43,7 +44,8 @@ def confidence_bucket(book: BookUnit) -> str:
     library 9 of 12 matched books read lower after matching, when evidence had only been added.
     """
     good = CEIL_LOCAL * 100
-    if book.identity_confidence >= good:
+    # A questioned title or author cannot read as well backed, however well the labels agree on it.
+    if book.identity_confidence >= good and not has_identity_doubt(book):
         return "high"
     if book.identity_confidence >= 0.6 * good:
         return "mid"
