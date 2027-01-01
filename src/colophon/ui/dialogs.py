@@ -698,7 +698,10 @@ def compare_dialog(
                         "Try again in a few minutes."
                         if state.get("unavailable") else "No matches found"
                     ).classes("colophon-muted q-pa-sm")
-                with ui.list().props("dense").classes("w-full"):
+                results = ui.list().props("dense").classes("w-full")
+                if matches:
+                    hold_open(results)
+                with results:
                     for m in matches[:10]:
                         with ui.item(on_click=lambda result=m: show_picker(result)).props("clickable"):
                             with ui.item_section().props("avatar"):
@@ -708,6 +711,8 @@ def compare_dialog(
                                 _candidate_meta(
                                     m, book, source_label=controller.source_label(m.provider)
                                 )
+                with ui.row().classes("w-full justify-end q-mt-sm"):
+                    ui.button("Cancel", on_click=dialog.close).props("flat")
 
         def show_picker(result) -> None:
             body.clear()
@@ -719,7 +724,7 @@ def compare_dialog(
                 # Edition-specific fields from a non-audiobook source describe the wrong product,
                 # so they're offered but unchecked by default (opt-in) per config.strict_source_fields.
                 unchecked = controller.unchecked_match_fields(result)
-                with ui.scroll_area().classes("w-full").style("max-height: 45vh"):
+                with hold_open(ui.scroll_area()).classes("w-full").style("max-height: 45vh"):
                     with ui.list().props("dense").classes("w-full"):
                         for key, source in controller.match_field_values(result).items():
                             current = get_field(book, key)

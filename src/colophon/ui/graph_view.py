@@ -291,7 +291,7 @@ def render_classic_tree(controller: AppController, focal: str | None = None) -> 
         await _render_maintained()
 
     async def _blast_radius_dialog(node_label: str, kind_label: str, preview) -> bool:
-        with ui.dialog() as dialog, ui.card():
+        with modal() as dialog, ui.card():
             ui.label(f"Reclassifying '{node_label}' as {kind_label.lower()} "
                      f"will change {preview.book_count} books").classes("text-subtitle1")
             with ui.scroll_area().classes("w-full").style("max-height: 40vh"):

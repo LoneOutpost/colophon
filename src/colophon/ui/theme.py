@@ -422,7 +422,6 @@ def apply_theme() -> None:
         dark_page=PAGE_DARK,      # dark page background
     )
     ui.add_css(_CSS)
-    ui.add_head_html('<script src="/assets/dialog_escape.js" defer></script>')
 
 
 def preload_background_css(pref: str) -> str:

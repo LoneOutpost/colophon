@@ -1818,7 +1818,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             with ui.item_section().props("avatar"):
                 _render_cover(book, width=36, height=54, thumb=True)
             with ui.item_section().classes("cursor-pointer").on(
-                "click", lambda bid=book.id: _set_focus(bid)
+                "click", lambda bid=book.id: (_set_focus(bid), _show_pane("details"))
             ):
                 # Line 1 is the title and only the judgements about it (confidence, state,
                 # alerts). Duration and quality used to share it and never shrink, so at the default
@@ -2132,7 +2132,9 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             ui.run_javascript(
                 f'[{ids}].forEach(i => getElement(i).$el.scrollIntoView({{block:"nearest"}}))'
             )
-        _open_book(book_id)
+        # Not `_open_book`: in a narrow window that would swap the list for Details on every j or k.
+        # A click and Enter do that.
+        _render_pane(detail_pane.open(book_id))
 
     def _queue_nav_ids() -> list[str]:
         """The Queue's focusable books in display order: rendered lone rows and the rows of open
@@ -2186,7 +2188,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         elif key.space and not action.repeat:
             _toggle_focused()
         elif key.enter and not action.repeat and focus["id"]:
-            show_detail(focus["id"])
+            _open_book(focus["id"])
 
     # --- parse from filename ---
     def _parse_dialog() -> None:
@@ -2955,6 +2957,17 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         for key, button in narrow["buttons"].items():
             button.props["aria-pressed"] = "true" if key == name else "false"
 
+    def _skip_to_books() -> None:
+        """Finish the skip link in a narrow window. The link itself cannot focus the list while
+        another pane is showing, so focus it again once it is visible."""
+        if narrow["pane"] == "books":
+            return
+        _show_pane("books")
+        ui.run_javascript(
+            "requestAnimationFrame(() => requestAnimationFrame("
+            "() => document.getElementById('colophon-books').focus()))"
+        )
+
     def _open_book(book_id: str) -> None:
         """Explicitly open one book — a row click, a deep link, an action on that book. Outranks a
         live bulk selection, because the user asked for this book."""
@@ -3219,6 +3232,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         view["facets"]["id_trust"] = list(WEAK_ID_TRUST_TIERS)
         book_filter["text"] = ""
         repaint(middle=True)
+        _show_pane("books")
 
     async def _do_match() -> None:
         await match_dialog(
@@ -3234,7 +3248,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                              clear_selection=_clear_selection)
 
     with ui.header(elevated=True).classes("items-center q-px-md"):
-        ui.link("Skip to books", "#colophon-books").classes("colophon-skip")
+        ui.link("Skip to books", "#colophon-books").classes("colophon-skip").on(
+            "click", _skip_to_books, args=[])
         brand_mark()
         heading("Colophon", 1).classes("text-h6 q-ml-sm text-weight-medium")
         app_tabs(controller, "library")
