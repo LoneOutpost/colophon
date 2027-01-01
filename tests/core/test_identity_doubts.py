@@ -42,6 +42,8 @@ def _codes(book):
     ("rides a Dread Legion", ("Raymond E. Feist",), None),          # its start is missing
     ("Fanny Flagg", ("Fanny Flagg",), None),
     ("Flagg, Fanny", ("Fanny Flagg",), None),
+    ("Fanny Flagg", ("Fannie Flagg",), None),                       # a misspelled author
+    ("Lost Regiment Series", ("William R. Forstchen",), "The Lost Regiment"),
     ("Dark Series Book 7", ("Christine Feehan",), None),
     ("Book 7", ("Christine Feehan",), None),
     ("Mitch Rapp, Book 3", ("Vince Flynn",), "Mitch Rapp"),
@@ -61,6 +63,8 @@ def test_a_suspicious_title_is_flagged(title, authors, series):
     ("Slaughterhouse 5", ("Kurt Vonnegut",), None),
     ("Mistborn Book 1", ("Brandon Sanderson",), None),        # no series says this is not its name
     ("Steve Jobs", ("Walter Isaacson",), None),
+    ("Steve Jobs", ("Karen Blumenthal", "Lisa Jobs"), None),  # a shared surname is not the same name
+    ("The Lost Regiment", ("William R. Forstchen",), "The Lost Regiment"),   # book one often is
     ("The Jungle Book 2", ("A. Writer",), None),
 ])
 def test_an_ordinary_title_is_not_flagged(title, authors, series):
@@ -78,6 +82,27 @@ def test_a_title_missing_its_start_offers_the_folders_full_title():
     [f] = identity_doubts(_book("rides a Dread Legion", ("Raymond E. Feist",),
                                 folder="Raymond E. Feist/Rides a Dread Legion"))
     assert f.suggested == "Rides a Dread Legion"
+
+
+@pytest.mark.parametrize("title,authors,folder,series,fix", [
+    ("Dark Series Book 7", ("Christine Feehan",), "Christine Feehan.-.Dark Bk07.-.Dark Dream", None,
+     "Dark Dream"),
+    ("rides a Dread Legion", ("Raymond Feist",), "Raymond Feist.-.Rides a Dread Legion", None,
+     "Rides a Dread Legion"),
+    ("The Song of the Quarkbeast (Un", ("Jasper Fforde",), "Jasper Fforde.-.Song of the QuarkBeast",
+     None, "Song of the QuarkBeast"),
+    ("Fanny Flagg", ("Fannie Flagg",), "Fannie Flagg.-.Fried Green Tomatoes", None,
+     "Fried Green Tomatoes"),
+    # The folder spells the author without the middle initial, which is not a second title.
+    ("Lost Regiment Series", ("William R. Forstchen",),
+     "William Forstchen.-.The Lost Regiment Bk08.-.Men of War", "The Lost Regiment", "Men of War"),
+    # Nothing to offer: two possible titles, or a folder about something else.
+    ("Dark Series Book 7", ("Christine Feehan",), "Dark Dream - Dark Curse", None, None),
+    ("rides a Dread Legion", ("Raymond Feist",), "New Downloads", None, None),
+])
+def test_the_folders_title_is_offered_when_it_is_the_only_candidate(title, authors, folder, series, fix):
+    [f] = identity_doubts(_book(title, authors, folder=f"lib/{folder}", series=series))
+    assert f.suggested == fix
 
 
 def test_a_title_the_user_typed_is_never_questioned():

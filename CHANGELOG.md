@@ -10,7 +10,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Books whose title looks wrong are held for review instead of showing as
   Identified: a title that is cut off, that is the author's name, or that is only
-  a position in a series. The folder's full title is offered when there is one.
+  a series name or position. The title in the folder's name is offered as a fix.
 - A matched source that adds an author the book's tags, folder and file names do
   not mention is flagged, with a one-click fix that keeps the other authors.
   Dismissing either warning returns the book to its previous state.

@@ -12,9 +12,10 @@ Each check raises a finding. While one is open the book is held back for review 
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 
 from colophon.core.confidence_axioms import MATCH_PROV
-from colophon.core.folder_title import parse_folder_title
+from colophon.core.identity_tokens import title_candidates
 from colophon.core.metadata_quality import author_junk
 from colophon.core.models import (
     IDENTITY_DOUBT_FINDINGS,
@@ -33,6 +34,31 @@ _SERIES_POSITION = re.compile(
 _ENDS_IN_SERIES = re.compile(r"\bseries$", re.IGNORECASE)
 # Below this length a title followed by more letters is likelier a different word than a cut one.
 _MIN_CUT_LENGTH = 10
+# How alike two spellings of one name are ("Fanny Flagg", "Fannie Flagg"), given the same surname.
+_SAME_NAME = 0.85
+
+
+def _series_key(name: str) -> str:
+    return normalize_key(name).removeprefix("the ")
+
+
+def _is_author_name(title: str, book: BookUnit) -> bool:
+    key = normalize_key(title)
+    for author in map(normalize_key, book.authors):
+        if key and key == author:
+            return True
+        words, author_words = key.split(), author.split()
+        if (len(words) > 1 and len(words) == len(author_words) and words[-1] == author_words[-1]
+                and SequenceMatcher(None, key, author).ratio() >= _SAME_NAME):
+            return True
+    return False
+
+
+def _is_series_name(title: str, book: BookUnit) -> bool:
+    """The book's series with the word "Series" after it. The bare series name is left alone: the
+    first book of a series often shares it."""
+    name = _ENDS_IN_SERIES.sub("", title).strip()
+    return name != title and any(_series_key(s.name) == _series_key(name) for s in book.series)
 
 
 def _is_series_position(title: str, book: BookUnit) -> bool:
@@ -41,7 +67,7 @@ def _is_series_position(title: str, book: BookUnit) -> bool:
         return False
     name = m["name"].strip()
     return (not name or bool(_ENDS_IN_SERIES.search(name))
-            or any(normalize_key(s.name) == normalize_key(name) for s in book.series))
+            or any(_series_key(s.name) == _series_key(name) for s in book.series))
 
 
 def _starts_mid_title(title: str) -> bool:
@@ -60,13 +86,23 @@ def _cut_mid_word(title: str, book: BookUnit) -> bool:
     return any(pattern.search(name) for name in names)
 
 
+def _folder_title(book: BookUnit) -> str | None:
+    """The folder's own title, when exactly one part of its name can be that."""
+    author_words = {w for a in book.authors for w in canonical_words(a)}
+    found = [t for t in title_candidates(book.source_folder.name, authors=book.authors,
+                                         series=[s.name for s in book.series])
+             if not set(canonical_words(t)) <= author_words]
+    return found[0] if len(found) == 1 and found[0] != book.title else None
+
+
 def _fuller_folder_title(title: str, book: BookUnit) -> str | None:
-    """The folder's own title when it contains this one and is complete, to offer as the fix."""
-    folder = parse_folder_title(book.source_folder.name).title
-    if not folder or folder == title or folder.count("(") != folder.count(")"):
+    """The folder's title for one that was cut. They must share a real word, or the folder is naming
+    something else."""
+    folder = _folder_title(book)
+    if folder is None:
         return None
-    fragment = title.rsplit("(", 1)[0] if title.count("(") > title.count(")") else title
-    return folder if fragment.strip().casefold() in folder.casefold() else None
+    shared = set(canonical_words(title)) & set(canonical_words(folder))
+    return folder if any(len(w) > 3 for w in shared) else None
 
 
 def _title_doubt(book: BookUnit) -> Finding | None:
@@ -74,10 +110,12 @@ def _title_doubt(book: BookUnit) -> Finding | None:
     if not title or book.provenance.get("title") == Provenance.MANUAL.value:
         return None
     suggested = None
-    if any(normalize_key(title) == normalize_key(a) for a in book.authors):
-        problem = "is the author's name"
+    if _is_author_name(title, book):
+        problem, suggested = "is the author's name", _folder_title(book)
     elif _is_series_position(title, book):
-        problem = "is a position in a series"
+        problem, suggested = "is a position in a series", _folder_title(book)
+    elif _is_series_name(title, book):
+        problem, suggested = "is the series name", _folder_title(book)
     elif (title.count("(") > title.count(")") or title.count("[") > title.count("]")
           or _cut_mid_word(title, book)):
         problem, suggested = "looks cut off at the end", _fuller_folder_title(title, book)
