@@ -37,7 +37,7 @@ from colophon.core.fields import EDITABLE_FIELDS, field_provenance, get_field
 from colophon.core.filename_parser import compile_template
 from colophon.core.graph_resolve import _name_key
 from colophon.core.guidance import FOLDER_NAME_PHRASE, FixAction, finding_phrase
-from colophon.core.models import BookState, BookUnit, Phase, PhaseState
+from colophon.core.models import BookState, BookUnit, FindingCode, Phase, PhaseState
 from colophon.core.normalize import FIELD_NORMALIZERS, NORMALIZABLE_FIELDS
 from colophon.core.perf import span
 from colophon.core.state_labels import state_badge_tooltip, state_description
@@ -90,6 +90,7 @@ from colophon.ui.graph_view import (
     nodes_url_for_book,
     reclassify_folder_dialog,
 )
+from colophon.ui.repeat_notes import repeat_notes
 from colophon.ui.skeleton import skeleton_rows
 from colophon.ui.state_panel import _PHASE_ICONS, _PHASE_LABELS
 from colophon.ui.tabs import app_tabs
@@ -298,6 +299,11 @@ def _render_cover(
             f"width:{width}px;height:{height}px;background:rgba(120,120,128,.15)"
         ):
             ui.icon("menu_book", color="grey-6").classes(icon)
+
+
+def _mixed_quality(book: BookUnit) -> str | None:
+    """What differs between the book's files, for the audio quality list."""
+    return next((f.detail for f in book.findings if f.code is FindingCode.MIXED_QUALITY), None)
 
 
 def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filter: str = "",
@@ -1874,7 +1880,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             return
         with _list_el["el"]:
             for book in books[start:end]:
-                _build_row(book)
+                _build_row(book, note=_mixed_quality(book) if scope["kind"] == "check_quality" else None)
         _list_view["rendered"] = end
         _update_list_footer()
 
@@ -2036,20 +2042,37 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         ui.notify(f"Kept as separate books: {group.books[0].title}")
         repaint(list=True, nav=True, status=True)
 
-    def _repeat_actions(group) -> None:
-        """What settles copies or parts of one book: join the parts, or leave them as they are.
-        Removing a copy is left to the book itself, where its files are in view."""
-        title = group.books[0].title
-        if group.kind == "parts" and controller.can_combine(group.books):
-            combine_btn = ui.button("Combine", icon="merge").props("flat dense no-caps")
-            combine_btn.props["aria-label"] = f"Combine the parts of {title} into one book"
-            combine_btn.on("click.stop", lambda: combine_folder_dialog(
-                controller, group.cause.path,
-                on_done=lambda: repaint(list=True, nav=True, status=True)))
-        keep = "Keep both" if len(group.books) == 2 else "Keep all"
-        keep_btn = ui.button(keep, icon="done").props("flat dense no-caps")
-        keep_btn.props["aria-label"] = f"{keep} entries for {title}"
-        keep_btn.on("click.stop", lambda: _keep_repeat(group))
+    def _group_actions(group) -> None:
+        """What settles a group, then a way to look at its folder. Names are set directly: in a props
+        string, a quote in a folder name could add a ':prop', which NiceGUI evaluates as JavaScript."""
+        if group.dismiss_key:
+            title = group.books[0].title
+            # Removing a copy is left to the book itself, where its files are in view.
+            if group.kind == "parts" and controller.can_combine(group.books):
+                name_control(
+                    ui.button("Combine", icon="merge", on_click=lambda: combine_folder_dialog(
+                        controller, group.cause.path,
+                        on_done=lambda: repaint(list=True, nav=True, status=True),
+                    )).props("outline dense no-caps"),
+                    f"Combine the parts of {title} into one book")
+            keep = "Keep both" if len(group.books) == 2 else "Keep all"
+            name_control(
+                ui.button(keep, icon="done", on_click=lambda: _keep_repeat(group)).props(
+                    "flat dense no-caps"),
+                f"{keep} entries for {title}")
+        if group.cause.kind != "folder":
+            return
+        path = group.cause.path
+        if group.phrase == FOLDER_NAME_PHRASE:
+            name_btn = ui.button(f'Use "{path.name}"', icon="drive_file_rename_outline").props(
+                "outline dense no-caps")
+            name_control(name_btn, f"Use the folder name {path.name} as the author")
+            name_btn.on_click(lambda: _use_group_folder_name(path, name_btn))
+            name_btn.tooltip("Make the folder's name the author of every book under it")
+        name_control(
+            ui.button("Review folder", icon="account_tree",
+                      on_click=lambda: ui.navigate.to(folder_tree_url(path))).props("flat dense no-caps"),
+            f"Review folder {path.name}").tooltip(str(path))
 
     def _render_queue_group(group) -> None:
         if group.cause.kind == "book" and len(group.books) == 1:
@@ -2060,28 +2083,18 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         _queue_view["entries"].append((group, key))
         is_open = key in _queue_view["open"]
         icon, color = _QUEUE_ICON[group.kind]
-        exp = ui.expansion(value=is_open).classes("w-full colophon-queue-group")
-        with exp.add_slot("header"), ui.row().classes("items-center w-full q-gutter-sm queue-group-head"):
-            ui.icon(icon, color=color, size="1.25rem")
-            ui.label(group.label).classes("col ellipsis queue-group-label").tooltip(group.label)
-            if group.cause.kind == "folder":
-                path = group.cause.path
-                # click.stop: opening the Tree must not also toggle the group.
-                # aria-labels are set directly: in a props string, a quote in the folder name could
-                # add a ':prop', which NiceGUI evaluates as JavaScript.
-                review_btn = ui.button("Review folder", icon="account_tree").props("flat dense no-caps")
-                review_btn.props["aria-label"] = f"Review folder {path.name}"
-                review_btn.on(
-                    "click.stop", lambda p=path: ui.navigate.to(folder_tree_url(p))
-                ).tooltip(str(path))
-                if group.phrase == FOLDER_NAME_PHRASE:
-                    name_btn = ui.button(f'Use "{path.name}"', icon="drive_file_rename_outline")
-                    name_btn.props("flat dense no-caps")
-                    name_btn.props["aria-label"] = f"Use the folder name {path.name} as the author"
-                    name_btn.on("click.stop", lambda p=path, btn=name_btn: _use_group_folder_name(p, btn))
-                    name_btn.tooltip("Make the folder's name the author of every book under it")
-            if group.dismiss_key:
-                _repeat_actions(group)
+        # The expansion is only the header. Its buttons and rows sit beside it, because the header is
+        # itself a button and a screen reader cannot reach buttons inside one.
+        with ui.element("div").classes("w-full colophon-queue-group").props("role=listitem"):
+            exp = ui.expansion(value=is_open).classes("w-full")
+            with exp.add_slot("header"):
+                ui.icon(icon, color=color, size="1.25rem")
+                ui.label(group.label).classes("col queue-group-label")
+            if group.dismiss_key or group.cause.kind == "folder":
+                with ui.row().classes("queue-group-actions"):
+                    _group_actions(group)
+            rows = ui.list().props("separator dense").classes("w-full")
+        rows.set_visibility(is_open)
         # A group's rows are built on first open, not up front: a big folder cause can hold
         # hundreds of books, and every collapsed row would still cost its DOM.
         built = {"done": False}
@@ -2090,9 +2103,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             if built["done"]:
                 return
             built["done"] = True
-            with exp, ui.list().props("separator dense").classes("w-full"):
-                for b in group.books:
-                    _build_row(b)
+            notes = repeat_notes(group.books) if group.dismiss_key else [None] * len(group.books)
+            with rows:
+                for b, note in zip(group.books, notes, strict=True):
+                    _build_row(b, note=note)
 
         def _toggled(e) -> None:
             if e.value:
@@ -2100,6 +2114,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 _fill()
             else:
                 _queue_view["open"].discard(key)
+            rows.set_visibility(e.value)
 
         if is_open:
             _fill()

@@ -172,24 +172,25 @@ body.body--dark { color: #ece4d8; }
 .book-row .book-row-byline { min-width: 0; }
 /* Line 1 wraps instead of squeezing: the title keeps a readable minimum and the badges drop to the
    next line when the pane is narrow. With no-wrap, an 862px window gave every title 0px while the
-   confidence/state badges kept their full width. Same for a queue group: the label keeps its width
-   and Review folder wraps under it. */
-.book-row .book-row-line1,
-.colophon-queue-group .queue-group-head { flex-wrap: wrap; row-gap: 4px; }
-.book-row .book-row-line1 > .colophon-book-title,
-.colophon-queue-group .queue-group-label { flex: 1 1 8rem; min-width: min(8rem, 100%); }
-/* A group label is a sentence ("2 books under Tom Clancy: tags name a different author"); two lines
-   keep the problem readable in a narrow pane where one line cut it off after the folder name. */
-.colophon-queue-group .queue-group-label.ellipsis {
-  white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-}
+   confidence/state badges kept their full width. */
+.book-row .book-row-line1 { flex-wrap: wrap; row-gap: 4px; }
+.book-row .book-row-line1 > .colophon-book-title { flex: 1 1 8rem; min-width: min(8rem, 100%); }
 /* The checkbox and cover sections take Quasar's avatar minimum (56px) plus 16px padding each, sized
    for a 40px avatar neither of them is. Sizing them to their content hands that width to the title. */
 .book-row .q-item__section--avatar { min-width: 0; padding-right: 8px; }
 /* A queue group header: one cause, not one book. Same rhythm as a book row, no card chrome; its
    opened rows sit flush like any other list rows. */
-.colophon-queue-group > .q-expansion-item__container > .q-item { min-height: 48px; padding: 4px 8px; }
-.colophon-queue-group .nicegui-expansion-content { padding: 0; gap: 0; }
+.colophon-queue-group .q-expansion-item__container > .q-item { min-height: 40px; padding: 4px 8px;
+  align-items: center; gap: 8px; }
+.colophon-queue-group .q-expansion-item__content { display: none; }
+.colophon-queue-group .q-item__section--side { padding-left: 0; }
+/* Quasar draws the line between two rows only when both are list items, which a group is not. */
+.q-list--separator > * + .colophon-queue-group,
+.q-list--separator > .colophon-queue-group + .q-item { border-top: 1px solid var(--colophon-line); }
+/* The buttons line up under the label, and an opened group's rows are set in by the same amount. */
+.colophon-queue-group .queue-group-actions { padding: 0 8px 8px 36px; gap: 4px; }
+.colophon-queue-group .queue-group-actions .q-btn { padding: 2px 8px; }
+.colophon-queue-group > .q-list { padding-left: 28px; }
 /* The genre chip on line 3 gives way (ellipsis) before the duration and quality beside it do, but
    never to an empty box; the "+N" count keeps its width. */
 .book-row .colophon-tag-chip { min-width: 3.5rem; flex-shrink: 1; overflow: hidden; }

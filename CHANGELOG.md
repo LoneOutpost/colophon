@@ -35,6 +35,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that fixes one says what it will do, such as "Remove Don Punchatz" or
   "Use folder title", and "Acknowledge" is now "Dismiss".
 - The warning icon in the Books list says what is wrong with the book.
+- A Queue group's buttons sit on their own line under its heading, where keyboard
+  and screen-reader users can reach them. Opened copies show their folders and
+  opened parts show their files, so two rows with the same title can be told apart.
+- Each book under "Check audio quality" says what differs between its files.
 - Escape closes a dialog when nothing in it has changed. It stays open when
   there are edits, a running job, or results that have not been applied.
 - The Queue groups loose chapter files by folder, and lists a book with a wrong

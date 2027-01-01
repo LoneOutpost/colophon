@@ -134,8 +134,7 @@ async def test_a_folder_name_queue_group_offers_the_folder_name(
     workspace = await _render(controller, restored=_queue_scope(), monkeypatch=monkeypatch)
     button = workspace.button('Use "Neal Stephenson"')
     assert button._props["aria-label"] == "Use the folder name Neal Stephenson as the author"
-    # The harness cannot dispatch a browser click, so the button's own click.stop listener is fired.
-    listener = next(v for v in button._event_listeners.values() if v.type == "click.stop")
+    listener = next(v for v in button._event_listeners.values() if v.type == "click")
     handle_event(listener.handler,
                  GenericEventArguments(sender=button, client=workspace._client, args={}))
     await workspace.settle()
