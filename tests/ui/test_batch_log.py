@@ -1,4 +1,15 @@
+import pytest
+from nicegui.client import Client
+from nicegui.page import page
+
 from colophon.ui.batch_log import BatchItem, BatchLog
+
+
+@pytest.fixture(autouse=True)
+def _page():
+    """A page to build in. Without one these tests pass only when no earlier test has made a client."""
+    with Client(page("/batch-log")):
+        yield
 
 
 def _log() -> BatchLog:

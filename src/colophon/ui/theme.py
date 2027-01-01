@@ -26,6 +26,16 @@ SURFACE_LIGHT = "#fcf9f4"
 SURFACE_DARK = "#262019"
 PAGE_DARK = "#1c1916"
 PAGE_LIGHT = "#f6f1ea"
+# Outlined badges are coloured TEXT on the card surface, so they need text-contrast colours of their
+# own: the fills above are tuned for white text on them, and read under 4.5:1 on the dark surface.
+BADGE_TEXT_LIGHT = {
+    "neutral": MUTED_LIGHT, "positive": POSITIVE, "warning": WARNING, "negative": "#c81e1e",
+    "info": "#0369a1",
+}
+BADGE_TEXT_DARK = {
+    "neutral": MUTED_DARK, "positive": "#6cc287", "warning": "#e9a23b", "negative": "#f58a82",
+    "info": "#6db9e8",
+}
 
 _LIGHT_VARS = {
     "col-radius": "12px",
@@ -40,6 +50,7 @@ _LIGHT_VARS = {
     "colophon-muted": MUTED_LIGHT,
     "colophon-surface": SURFACE_LIGHT,
     "colophon-page": PAGE_LIGHT,
+    **{f"colophon-tone-{tone}": colour for tone, colour in BADGE_TEXT_LIGHT.items()},
 }
 _DARK_VARS = {
     # !important beats the inline --q-primary that ui.colors sets on <body>.
@@ -55,6 +66,7 @@ _DARK_VARS = {
     "colophon-muted": MUTED_DARK,
     "colophon-surface": SURFACE_DARK,
     "colophon-page": PAGE_DARK,
+    **{f"colophon-tone-{tone}": colour for tone, colour in BADGE_TEXT_DARK.items()},
 }
 
 
@@ -178,8 +190,53 @@ body.body--dark { color: #ece4d8; }
    opened rows sit flush like any other list rows. */
 .colophon-queue-group > .q-expansion-item__container > .q-item { min-height: 48px; padding: 4px 8px; }
 .colophon-queue-group .nicegui-expansion-content { padding: 0; gap: 0; }
-/* Genre chips on line 3 give way (clip) before the duration and quality beside them do. */
-.book-row .colophon-tag-chip { min-width: 0; flex-shrink: 1; overflow: hidden; }
+/* The genre chip on line 3 gives way (ellipsis) before the duration and quality beside it do, but
+   never to an empty box; the "+N" count keeps its width. */
+.book-row .colophon-tag-chip { min-width: 3.5rem; flex-shrink: 1; overflow: hidden; }
+.book-row .colophon-tag-more { min-width: 0; flex-shrink: 0; }
+/* NiceGUI gives every row, column and card a 1rem gap on top of the q-gutter margins. In the two list
+   panes that spent a third of the height on air, and pushed a row's warning icon to a second line. */
+.book-row { padding: 4px 8px; }
+.book-row .row { gap: 0; }
+.colophon-pane-nav, .colophon-pane-mid { gap: 8px; }
+.colophon-pane-mid .row { column-gap: 4px; }
+.colophon-pane-nav .q-scrollarea__content, .colophon-pane-mid .q-scrollarea__content { padding: 0; }
+.colophon-pane-nav .q-item { min-height: 32px; padding: 2px 8px; }
+.colophon-pane-nav .q-item__section--avatar { min-width: 0; padding-right: 8px; }
+.colophon-pane-mid .q-btn { padding-inline: 6px; }
+.colophon-pane-mid .q-btn .on-left { margin-right: 6px; }
+/* Under the width three panes need, show one at a time, chosen by the switcher (workspace._show_pane).
+   Zooming a laptop to 200% lands here too, so the chrome also gives back height. */
+.colophon-pane-switch { display: none; }
+@media (max-width: 1023px) {
+  .colophon-pane-switch { display: flex; gap: 4px; padding: 4px 8px 0; }
+  .colophon-pane-switch .q-btn[aria-pressed="true"] { background: var(--colophon-sel); }
+  .colophon-panes { padding: 8px; }
+  .colophon-panes > .q-card, .colophon-panes > .colophon-resizer, .colophon-wide-only { display: none; }
+  .colophon-panes.show-browse > .colophon-pane-nav,
+  .colophon-panes.show-books > .colophon-pane-mid,
+  .colophon-panes.show-details > .colophon-pane-detail { display: flex; flex: 1 1 0; width: auto; }
+  .colophon-panes > .q-card { padding: 8px; }
+  /* The switcher already names the pane. Kept for screen readers, which navigate by heading. */
+  .colophon-panes .text-subtitle1[role="heading"] { position: absolute; width: 1px; height: 1px;
+    overflow: hidden; clip-path: inset(50%); }
+  .q-header { padding: 4px 8px; gap: 0 4px; }
+  .q-header .row { gap: 0; }
+  .q-header .q-btn { padding-inline: 8px; }
+  .q-header > .text-h6 { font-size: 1rem; }
+  .q-footer { padding-block: 0; }
+}
+@media (max-width: 599px) {
+  /* The cover column beside the fields leaves them under 150px; put the fields below it. */
+  .colophon-detail-body { flex-wrap: wrap; }
+  .colophon-detail-body > .col { flex: 1 1 100%; }
+}
+/* Quasar paints tab panels white, a box of a second colour inside the warm card. */
+.q-tab-panels { background: transparent; }
+/* Keyboard users reach the book list without tabbing through every navigator entry. */
+.colophon-skip { position: absolute; left: -9999px; z-index: 100; padding: 8px 12px;
+  border-radius: 8px; background: var(--colophon-surface); color: var(--colophon-accent); }
+.colophon-skip:focus { left: 8px; top: 8px; outline: 2px solid var(--colophon-accent); }
 /* Pin every scroll area's content to its container width. Quasar's scroll content is absolutely
    positioned with width:auto, so it sizes to MAX-CONTENT: one long unbroken string -- a folder
    path, a filename -- inflates the whole box, every sibling section stretches to match, and the
@@ -217,7 +274,7 @@ body.body--dark { color: #ece4d8; }
 .colophon-catalog-list .q-item { break-inside: avoid; }
 /* Polish: list captions (the author · series sub-line) ship at Quasar's 1.2
    line-height; 1.35 gives them room without loosening the dense rows much. */
-.q-item__label--caption { line-height: 1.35; }
+.q-item__label--caption { line-height: 1.35; color: var(--colophon-muted); }
 /* Confidence-signal badges get a little vertical inset so the text isn't flush. */
 .colophon-signal.q-badge { padding: 2px 7px; }
 /* Honor prefers-reduced-motion (a PRODUCT.md accessibility commitment): collapse
@@ -295,6 +352,14 @@ body.body--dark { color: #ece4d8; }
    reading as an alert that never cleared. `theme` is the first layer NiceGUI declares. */
 @layer theme {
   .q-badge.colophon-chip { color: var(--colophon-muted) !important; }
+  .q-badge.colophon-tone-neutral { color: var(--colophon-tone-neutral) !important; }
+  .q-badge.colophon-tone-positive { color: var(--colophon-tone-positive) !important; }
+  .q-badge.colophon-tone-warning { color: var(--colophon-tone-warning) !important; }
+  .q-badge.colophon-tone-negative { color: var(--colophon-tone-negative) !important; }
+  .q-badge.colophon-tone-info { color: var(--colophon-tone-info) !important; }
+  .q-btn.colophon-tab { color: var(--colophon-muted) !important; }
+  .q-btn--flat.text-negative { color: var(--colophon-tone-negative) !important; }
+  .colophon-pane-switch .q-btn { color: inherit !important; }
 }
 .colophon-chip { border-color: var(--colophon-border); }
 /* The Tree view's focused folder (arrived from a queue group): a tonal band inside the toolbar,
@@ -303,12 +368,12 @@ body.body--dark { color: #ece4d8; }
   border: 1px solid var(--colophon-border); border-radius: 8px;
   background: var(--colophon-tag-bg); padding: 8px 12px;
 }
-/* Genre/tag chips on book rows: a quiet tonal pill (low-opacity terracotta fill +
-   terracotta text) so the metadata recedes under the title and clears AA, replacing
+/* Genre/tag chips on book rows: a quiet outlined pill (muted text, faint terracotta border) so the
+   metadata recedes under the title and clears AA on plain and selected rows alike, replacing
    NiceGUI's loud solid-primary default (dark text on full terracotta = 4.0:1). */
 .colophon-tag-chip.q-chip {
-  background: var(--colophon-tag-bg);
-  color: var(--colophon-accent);
+  background: transparent;  /* any tint stacks on the selected row's and drops the text under 4.5:1 */
+  color: var(--colophon-muted);
   border: 1px solid color-mix(in srgb, var(--colophon-accent) 30%, transparent);
   font-weight: 500;
   padding: 2px 9px;
@@ -318,7 +383,6 @@ body.body--dark { color: #ece4d8; }
 .colophon-tag-chip.q-chip .q-chip__content { overflow: hidden; text-overflow: ellipsis; }
 /* The "+N more" overflow pill recedes further: neutral tint, muted ink. */
 .colophon-tag-more.q-chip {
-  background: color-mix(in srgb, var(--colophon-muted) 7%, transparent);
   color: var(--colophon-muted);
   border-color: color-mix(in srgb, var(--colophon-muted) 28%, transparent);
 }
