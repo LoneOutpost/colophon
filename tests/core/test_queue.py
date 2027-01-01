@@ -214,6 +214,7 @@ def test_clustered_books_in_one_folder_form_one_own_folder_group():
     ma = Finding(code=FindingCode.MULTI_IN_AUTHOR, severity=FindingSeverity.WARN, detail="x")
     a, b = _book(folder, findings=[ma]), _book(folder, findings=[ma])
     a.id, b.id = "cluster-a", "cluster-b"
+    a.title, b.title = "First Book", "Second Book"
     q = build_queue([a, b], root_for=lambda _p: ROOT, kind_of=kind_of)
     [group] = q.groups
     assert group.cause.kind == "folder" and len(group.books) == 2
@@ -225,6 +226,7 @@ def test_clustered_books_with_a_book_scoped_finding_form_separate_groups():
     mq_b = Finding(code=FindingCode.MISSING_TRACKS, severity=FindingSeverity.WARN, detail="x")
     a, b = _book(folder, findings=[mq_a]), _book(folder, findings=[mq_b])
     a.id, b.id = "cluster-c", "cluster-d"
+    a.title, b.title = "First Book", "Second Book"
     q = build_queue([a, b], root_for=lambda _p: ROOT, kind_of=kind_of)
     assert len(q.groups) == 2
     assert all(len(g.books) == 1 for g in q.groups)
@@ -390,3 +392,23 @@ def test_mixed_audio_quality_does_not_hide_a_weak_identity():
     mq = Finding(code=FindingCode.MIXED_QUALITY, severity=FindingSeverity.WARN, detail="x")
     b = _book("/lib/a", identity=50.0, findings=[mq])
     assert [r.kind for r in _reasons(b)] == ["weak"]
+
+
+def test_repeated_books_are_one_group_however_settled_each_one_is():
+    a, b = (_book(f"/lib/{f}", title="Dune", confirmed=True) for f in ("a", "b"))
+    q = _queue(a, b)
+    [g] = q.groups
+    assert (g.kind, g.label, g.dismiss_key) == (
+        "copies", "Dune: 2 copies", g.dismiss_key)
+    assert g.dismiss_key and q.book_count == 2
+
+
+def test_parts_of_one_book_point_at_their_folder():
+    a, b = (_book("/lib/Dune", title="Dune") for _ in range(2))
+    for n, book in enumerate((a, b), 1):
+        book.id = f"part-{n}"
+        book.source_files = [SourceFile(path=Path(f"/lib/Dune/Dune {n:02}.mp3"), size=n,
+                                        duration_seconds=9.0, ext="mp3")]
+    [g] = _queue(a, b).groups
+    assert (g.kind, g.label) == ("parts", "Dune: one book listed in 2 parts")
+    assert g.cause.kind == "folder" and g.cause.path == Path("/lib/Dune")

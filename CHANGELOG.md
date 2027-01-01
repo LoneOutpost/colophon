@@ -15,6 +15,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not mention is flagged, with a one-click fix that keeps the other authors.
   Dismissing either warning returns the book to its previous state.
 
+- The Queue lists books that appear more than once. It separates copies (identical
+  files, the same length, different lengths or different narrators) from one book
+  that was split into parts, which can be combined from there.
 - A title that starts with a ripper's file code is flagged when the folder has the
   clean title.
 
