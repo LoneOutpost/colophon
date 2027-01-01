@@ -7,8 +7,9 @@ Pure function over (candidate, source results). Signals are additive, clamped to
 from __future__ import annotations
 
 from colophon.core.isbn import isbn_equal
-from colophon.core.match import clean_match_title, ratio, title_author_score
+from colophon.core.match import clean_match_title, title_author_score, title_similarity
 from colophon.core.models import BookUnit, ConfidenceSignal, _Base
+from colophon.core.normalize import normalize_key
 from colophon.core.sources import SourceResult
 
 _AGREEMENT_THRESHOLD = 0.85  # title/author blend above this "agrees" with candidate
@@ -23,10 +24,18 @@ class IdentificationOutcome(_Base):
     author_inferred: bool = False
 
 
+def _title_forms(title: str | None, subtitle: str | None) -> list[str]:
+    """The title alone and, when there is a subtitle, "Title: Subtitle". Sources and tags disagree on
+    which field the subtitle lives in, so both spellings are compared."""
+    cleaned = clean_match_title(title)
+    return [cleaned, f"{cleaned}: {subtitle}"] if cleaned and subtitle else [cleaned]
+
+
 def _result_score(book: BookUnit, result: SourceResult) -> float:
-    return title_author_score(
-        clean_match_title(book.title), book.authors,
-        clean_match_title(result.title), result.authors,
+    return max(
+        title_author_score(ours, book.authors, theirs, result.authors)
+        for ours in _title_forms(book.title, book.subtitle)
+        for theirs in _title_forms(result.title, result.subtitle)
     )
 
 
@@ -70,9 +79,9 @@ def _author_consensus(book: BookUnit, results: list[SourceResult]) -> SourceResu
     for r in results:
         if not r.authors:
             continue
-        if ratio(btitle, clean_match_title(r.title)) < _AGREEMENT_THRESHOLD:
+        if title_similarity(btitle, clean_match_title(r.title)) < _AGREEMENT_THRESHOLD:
             continue
-        key = r.authors[0].strip().lower()
+        key = normalize_key(r.authors[0])
         if not key:
             continue
         providers.setdefault(key, set()).add(r.provider)
@@ -129,7 +138,7 @@ def score_identification(
     author_inferred = inferred is not None
     if author_inferred:
         best = inferred
-        title_quality = ratio(clean_match_title(book.title), clean_match_title(inferred.title))
+        title_quality = title_similarity(clean_match_title(book.title), clean_match_title(inferred.title))
         pts = round(60 * title_quality)
         score += pts
         signals.append(ConfidenceSignal(
