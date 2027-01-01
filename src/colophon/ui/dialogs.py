@@ -31,7 +31,7 @@ from colophon.core.triage import has_blocking_error, has_weak_identity, is_ready
 from colophon.services.editing import EMBEDDED_SOURCE_FIELDS
 from colophon.services.ingest import ScanOptions, ScanScope
 from colophon.ui.batch_log import BatchItem, BatchLog
-from colophon.ui.chrome import name_control
+from colophon.ui.chrome import escape_presses, hold_open, name_control
 from colophon.ui.scope import scope_selector
 
 logger = logging.getLogger(__name__)
@@ -53,10 +53,13 @@ _DEPTH_TO_SCOPE = {"new_changed": ScanScope.UPDATE, "rebuild": ScanScope.REFRESH
 
 
 def modal() -> ui.dialog:
-    """A persistent dialog: it will not dismiss on an outside click or the Escape key, so unsaved
-    edits are never lost to a stray click. The single place the app's dialog-dismissal policy lives;
-    build every dialog through this rather than calling `ui.dialog()` directly."""
-    return ui.dialog().props("persistent")
+    """A dialog that never loses work to a stray click or key. An outside click does not close it.
+    Escape closes it only while nothing in it has changed and no job is running; the browser checks
+    that (ui/assets/dialog_escape.js) and sends `colophon-dismiss`. Build every dialog through this
+    rather than calling `ui.dialog()` directly."""
+    dialog = ui.dialog().props("persistent")
+    dialog.on("colophon-dismiss", dialog.close, args=[])
+    return dialog
 
 
 def dialog_actions(
@@ -892,9 +895,9 @@ async def bulk_tag_dialog(
                         clear_selection(),
                     ),
                 ).props("flat")
-                ui.button(
+                escape_presses(ui.button(
                     "Close", on_click=lambda: (dialog.close(), clear_selection())
-                ).props("flat")
+                ).props("flat"))
             # Selection is cleared when the results dialog is dismissed (above),
             # not here, so the per-book progress + summary stay visible meanwhile.
 
@@ -1028,7 +1031,7 @@ async def quick_match_dialog(
                     f"books matched. Untick any you do not want."
                 ).classes("text-caption colophon-muted")
                 with ui.scroll_area().classes("w-full").style("max-height: 45vh"):
-                    rows = ui.column().classes("w-full gap-0")
+                    rows = hold_open(ui.column().classes("w-full gap-0"))
                 more_row = ui.row().classes("w-full items-center q-gutter-sm")
 
                 def _render_more() -> None:
@@ -1084,7 +1087,7 @@ async def quick_match_dialog(
                                 _close(),
                             ),
                         ).props("flat")
-                    ui.button("Close", on_click=_close)
+                    escape_presses(ui.button("Close", on_click=_close))
 
         def _close() -> None:
             dialog.close()
@@ -1282,7 +1285,7 @@ async def scan_dialog(
                     def _done() -> None:
                         dialog.close()
                         refresh_all()
-                    ui.button("Done", on_click=_done).props("unelevated")
+                    escape_presses(ui.button("Done", on_click=_done).props("unelevated"))
 
         def _show_repair_preview(rows) -> None:
             body.clear()
@@ -1293,7 +1296,7 @@ async def scan_dialog(
                     with ui.row().classes("w-full justify-end q-mt-sm"):
                         ui.button("Back", on_click=show_options).props("flat")
                     return
-                ui.label(f"{len(rows)} proposed author repairs").classes("text-subtitle1")
+                hold_open(ui.label(f"{len(rows)} proposed author repairs").classes("text-subtitle1"))
                 boxes: list[tuple[object, object]] = []
                 with ui.scroll_area().classes("w-full").style("max-height: 42vh"):
                     for r in rows:
@@ -1338,7 +1341,7 @@ async def scan_dialog(
                     def _done() -> None:
                         dialog.close()
                         refresh_all()
-                    ui.button("Done", on_click=_done).props("unelevated")
+                    escape_presses(ui.button("Done", on_click=_done).props("unelevated"))
 
         def show_results(plan, changes) -> None:
             body.clear()
@@ -1349,7 +1352,7 @@ async def scan_dialog(
                         ui.button("Back", on_click=show_options).props("flat")
                         ui.button("Close", on_click=dialog.close).props("flat")
                     return
-                ui.label("Scan results").classes("text-subtitle1")
+                hold_open(ui.label("Scan results").classes("text-subtitle1"))
                 ui.label(
                     f"{plan.new_books} new · {plan.existing_books} updated · "
                     f"{plan.files_added} files added"

@@ -25,6 +25,18 @@ def name_control[E: ui.element](element: E, name: str) -> E:
     return element
 
 
+def hold_open[E: ui.element](element: E) -> E:
+    """While `element` is in a dialog, Escape does not close that dialog. For a running job, or results
+    that took a while to get and have not been applied. See ui/assets/dialog_escape.js."""
+    return element.props("data-hold")
+
+
+def escape_presses(button: ui.button) -> ui.button:
+    """Make Escape press this button instead of only closing the dialog. For a last step whose Close
+    also refreshes the page or clears the selection."""
+    return button.props("data-dismiss")
+
+
 def heading(text: str, level: int) -> ui.label:
     """A label that screen readers list as a heading, so a page can be skimmed by its structure."""
     return ui.label(text).props(f"role=heading aria-level={level}")

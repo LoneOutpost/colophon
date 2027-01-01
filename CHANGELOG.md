@@ -20,6 +20,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   open from a "Filters" button that counts how many are active, and sorting is a
   menu beside it.
 - A book row shows its first genre and a count of the rest.
+- Escape closes a dialog when nothing in it has changed. It stays open when
+  there are edits, a running job, or results that have not been applied.
 
 ### Fixed
 
