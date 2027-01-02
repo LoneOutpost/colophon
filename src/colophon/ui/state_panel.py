@@ -26,7 +26,7 @@ from colophon.core.provenance import provenance_label, provenance_tooltip
 from colophon.core.review import review_reasons
 from colophon.core.state_labels import phase_state_description, state_description
 from colophon.ui.attention import AttentionActions, action_button, render_items
-from colophon.ui.chrome import outline_badge
+from colophon.ui.chrome import outline_badge, tone_icon
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ _PHASE_ICONS: dict[Phase, str] = {
 }
 
 _PHASE_STATE_COLOR: dict[PhaseState, str] = {
-    PhaseState.PENDING: "grey-5",
+    PhaseState.PENDING: "neutral",
     PhaseState.FRESH: "positive",
     PhaseState.STALE: "warning",
     PhaseState.RUNNING: "info",
@@ -127,7 +127,7 @@ def _render_identification(book: BookUnit) -> None:
                 ui.label(value).classes("col ellipsis")
                 plabel = provenance_label(prov)
                 if plabel:
-                    badge = ui.badge(plabel).props("color=grey-7 outline")
+                    badge = outline_badge(plabel, "neutral")
                     ptip = provenance_tooltip(prov)
                     if ptip:
                         badge.tooltip(ptip)
@@ -210,7 +210,7 @@ def render(controller, book: BookUnit, *, actions: AttentionActions) -> None:
                     f"{controller.review_threshold():.0f}, a match marks the book Ready on its own."
                 )
             else:
-                ui.badge("Not matched").props("color=grey-8 outline").tooltip(
+                outline_badge("Not matched", "neutral").tooltip(
                     "No source has been matched against this book yet.")
 
         _render_review_reasons(book)
@@ -230,10 +230,10 @@ def render(controller, book: BookUnit, *, actions: AttentionActions) -> None:
                 with ui.row().classes("items-center w-full no-wrap q-gutter-sm q-py-xs").style(
                     "border-bottom: 1px solid var(--colophon-hairline, rgba(0,0,0,0.08))"
                 ):
-                    ui.icon("circle", color=row.color, size="0.625rem")
+                    tone_icon("circle", row.color, size="0.625rem")
                     ui.icon(row.icon, size="1.125rem").classes("colophon-muted")
                     ui.label(row.label).classes("col")
-                    ui.badge(row.state.value).props(f"color={row.color} outline").tooltip(
+                    outline_badge(row.state.value, row.color).tooltip(
                         phase_state_description(row.state)
                     )
                     if row.updated_at is not None:
@@ -277,7 +277,7 @@ def render(controller, book: BookUnit, *, actions: AttentionActions) -> None:
                 for sig in book.confidence_signals:
                     c = "positive" if sig.points >= 0 else "negative"
                     with ui.row().classes("items-center w-full no-wrap q-gutter-sm"):
-                        ui.badge(f"{sig.points:+d}").props(f"color={c} outline")
+                        outline_badge(f"{sig.points:+d}", c)
                         ui.label(sig.name.replace("_", " ")).classes("col")
                         if sig.detail:
                             ui.label(sig.detail).classes("colophon-muted text-caption")

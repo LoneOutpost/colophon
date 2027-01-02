@@ -2293,7 +2293,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             with ui.row().classes("items-center q-gutter-xs q-mt-xs"):
                 ui.label("Fields:").classes("text-caption colophon-muted")
                 for tok in PARSE_TOKENS:
-                    badge = ui.badge(f"${tok.name}").props("color=grey-7 outline")
+                    badge = outline_badge(f"${tok.name}", "neutral")
                     if tok.field is None:  # $Skip
                         badge.props("color=grey-5").tooltip("Matches and discards a run")
 
@@ -2424,7 +2424,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             with ui.row().classes("items-center q-gutter-xs q-mt-xs"):
                 ui.label("Fields:").classes("text-caption colophon-muted")
                 for tok in PARSE_TOKENS:
-                    badge = ui.badge(f"${tok.name}").props("color=grey-7 outline")
+                    badge = outline_badge(f"${tok.name}", "neutral")
                     if tok.field is None:  # $Skip
                         badge.props("color=grey-5").tooltip("Matches and discards a run")
 

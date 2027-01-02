@@ -47,6 +47,11 @@ def outline_badge(label: str, tone: str) -> ui.badge:
     return ui.badge(label).props("outline").classes(f"colophon-tone-{tone}")
 
 
+def tone_icon(name: str, tone: str, *, size: str) -> ui.icon:
+    """An icon in one of the same checked tones, which change with light and dark mode."""
+    return ui.icon(name, size=size).style(f"color: var(--colophon-tone-{tone})")
+
+
 def brand_mark() -> None:
     """The Colophon emblem for the app header. Renders both tone variants; CSS shows
     the warm-ink mark on the light header and the warm-paper mark on the dark header

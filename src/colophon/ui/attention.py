@@ -14,6 +14,7 @@ from colophon.core.attention import AttentionItem
 from colophon.core.guidance import FixAction
 from colophon.core.models import BookUnit, FindingCode, FindingSeverity, Phase
 from colophon.core.textlist import split_list
+from colophon.ui.chrome import tone_icon
 
 
 @dataclass(frozen=True)
@@ -122,7 +123,7 @@ def render_items(
     for item in items:
         icon, color = _SEVERITY_ICON[item.severity]
         with ui.element("div").classes("colophon-attention-item w-full"):
-            ui.icon(icon, size="1.125rem", color=color)
+            tone_icon(icon, color, size="1.125rem")
             with ui.column().classes("gap-1"):
                 ui.label(headline(item, book, source_label))
                 ui.label(item.suggestion).classes("colophon-muted text-caption")

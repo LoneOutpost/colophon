@@ -11,6 +11,7 @@ from colophon.app_context import AppContext
 from colophon.controller import AppController
 from colophon.core.models import BookUnit, SeriesRef
 from colophon.ui.manage import render_manage
+from colophon.ui.theme import _CSS
 from tests.ui.test_workspace_selection import _Workspace, loop_registered  # noqa: F401
 
 _CLASH = "Book 3: The Third Option, Transfer of Power"
@@ -167,6 +168,7 @@ async def test_a_long_list_of_names_scrolls_by_itself(loop_registered, controlle
     await shown.settle()
     names = shown.named("Use Furst, Alan").parent_slot.parent
     assert "colophon-merge-names" in names._classes
+    assert ".colophon-merge-names { max-height: 10rem; overflow-y: auto; }" in _CSS
     assert "Merge" not in [getattr(e, "text", "") for e in names.descendants()]
 
 
