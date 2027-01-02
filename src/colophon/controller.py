@@ -980,16 +980,19 @@ class AppController:
         return len(changed)
 
     _IDENTITY_MARKER = "identity_backfill_fingerprint"
+    # Raise this when the rules behind stored findings change, so the next startup rebuilds them even
+    # though the catalog itself is the same.
+    _IDENTITY_RULES = 2
 
     def _catalog_fingerprint(self) -> str:
         """A cheap digest of everything the identity backfill reads: the books, the graph, and the
-        overrides that steer classification.
+        overrides that steer classification, with the version of the rules applied to them.
 
         Column aggregates only — no JSON is parsed — so this costs milliseconds where the backfill
         it guards costs seconds. Persisted, because the in-memory `generation` counters restart at
         zero every boot and so cannot answer "is this the catalog we already harmonized?".
         """
-        parts: list[str] = []
+        parts = [str(self._IDENTITY_RULES)]
         for sql in (
             "SELECT COUNT(*), COALESCE(SUM(LENGTH(data)), 0), COALESCE(MAX(updated_at), '') "
             "FROM book_units",
@@ -1008,7 +1011,7 @@ class AppController:
         identity_confidence + BookState onto the stored books, writing back only the movers.
         Returns the number of books updated. Idempotent — a harmonized library writes nothing.
 
-        Skipped entirely when the catalog has not changed since the last run (see
+        Skipped entirely when neither the catalog nor the rules have changed since the last run (see
         `_catalog_fingerprint`). It runs at every startup, and re-deriving an unchanged 3,000-book
         library cost ~12s of boot to write nothing. `force` re-derives regardless.
         """

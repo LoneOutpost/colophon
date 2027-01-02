@@ -71,21 +71,19 @@ async def test_a_folder_cause_is_one_group_with_review_folder(
     labels = workspace.labels()
     assert "2 books under Author A: files missing from disk" in labels
 
-    # The harness cannot dispatch a browser click, so the button's own click.stop listener is fired.
     navigated: list[str] = []
     monkeypatch.setattr(ui.navigate, "to", navigated.append)
     button = workspace.button("Review folder")
-    listener = next(v for v in button._event_listeners.values() if v.type == "click.stop")
+    listener = next(v for v in button._event_listeners.values() if v.type == "click")
     handle_event(listener.handler,
                  GenericEventArguments(sender=button, client=workspace._client, args={}))
     assert navigated == [folder_tree_url(folder)]
 
     # A group's rows are built when it is first opened, not up front.
-    group = next(e for e in workspace._of("Expansion") if "colophon-queue-group" in e._classes
-                 and any("files missing" in t for t in _texts(e)))
-    assert "Book 0" not in _texts(group)
+    group = _group(workspace, "files missing")
+    assert "Book 0" not in _group_texts(group)
     await _open(workspace, group)
-    assert {"Book 0", "Book 1"} <= set(_texts(group))
+    assert {"Book 0", "Book 1"} <= set(_group_texts(group))
 
 
 async def test_select_all_in_the_queue_selects_the_distinct_queued_books(
@@ -131,7 +129,7 @@ async def test_an_open_group_stays_open_through_an_action_repaint(
     await workspace.settle()
     group = _group(workspace, "files missing")
     assert group.value is True
-    assert {"Book 0", "Book 1"} <= set(_texts(group))
+    assert {"Book 0", "Book 1"} <= set(_group_texts(group))
 
 
 async def test_check_matches_lists_the_worst_fit_first_whatever_the_sort(
@@ -187,14 +185,19 @@ async def test_leaving_the_queue_for_all_books_shows_windowed_book_rows(
             handle_event(listener.handler,
                          GenericEventArguments(sender=nav, client=workspace._client, args={}))
     await workspace.settle()
-    assert not [e for e in workspace._of("Expansion") if "colophon-queue-group" in e._classes]
+    assert not [e for e in workspace._of("Element") if "colophon-queue-group" in e._classes]
     assert len([e for e in workspace._of("Item") if "book-row" in e._classes]) == 2
     assert "Showing 2 of 3; scroll for more" in workspace.labels()
 
 
 def _group(workspace, phrase: str):
-    return next((e for e in workspace._of("Expansion") if "colophon-queue-group" in e._classes
-                 and any(phrase in t for t in _texts(e))), None)
+    """The expandable header of the group labelled with `phrase`."""
+    return next((e for e in workspace._of("Expansion") if any(phrase in t for t in _texts(e))), None)
+
+
+def _group_texts(header) -> list[str]:
+    """Every label in the group, its opened rows included."""
+    return _texts(header.parent_slot.parent)
 
 
 async def _open(workspace, group) -> None:
@@ -254,6 +257,7 @@ async def test_audio_quality_is_its_own_list(loop_registered, tmp_path, monkeypa
     assert not any(t.startswith("Queue (") for t in nav)
     titles = [e.text for e in workspace._of("Label") if "colophon-book-title" in e._classes]
     assert titles == ["Alpha"]
+    assert "64 and 128 kbps" in workspace.labels()   # the row says what is mixed
     ctx.close()
 
 
@@ -277,8 +281,8 @@ def _repeated(tmp_path, folders, stems):
     return ctx
 
 
-def _click_stop(workspace, button) -> None:
-    listener = next(v for v in button._event_listeners.values() if v.type == "click.stop")
+def _click_button(workspace, button) -> None:
+    listener = next(v for v in button._event_listeners.values() if v.type == "click")
     handle_event(listener.handler,
                  GenericEventArguments(sender=button, client=workspace._client, args={}))
 
@@ -291,10 +295,34 @@ async def test_copies_can_be_kept_which_clears_the_group(
     workspace = await _render(controller, restored=_queue_scope(), monkeypatch=monkeypatch)
     assert "Dune: 2 copies with identical files" in workspace.labels()
     assert not any(b.text == "Combine" for b in workspace._of("Button"))   # copies are not parts
-    _click_stop(workspace, workspace.button("Keep both"))
+    _click_button(workspace, workspace.button("Keep both"))
     await workspace.settle()
     assert "Dune: 2 copies with identical files" not in workspace.labels()
     assert controller.review_queue().groups == []
+    ctx.close()
+
+
+async def test_a_groups_buttons_are_outside_its_clickable_header(
+    loop_registered, tmp_path, monkeypatch,  # noqa: F811
+):
+    # The header is a button itself. A screen reader cannot reach buttons inside a button.
+    ctx = _repeated(tmp_path, ("Dune", "Dune"), ("Dune 01", "Dune 02"))
+    workspace = await _render(AppController(ctx), restored=_queue_scope(), monkeypatch=monkeypatch)
+    header = _group(workspace, "2 parts")
+    assert not [d for d in header.descendants() if type(d).__name__ == "Button"]
+    group = header.parent_slot.parent
+    assert group._props["role"] == "listitem"
+    assert [d.text for d in group.descendants() if type(d).__name__ == "Button"] == [
+        "Combine", "Keep both", "Review folder"]
+    ctx.close()
+
+
+async def test_opened_copies_say_which_is_which(loop_registered, tmp_path, monkeypatch):  # noqa: F811
+    ctx = _repeated(tmp_path, ("Dune", "Dune again"), ("Dune", "Dune"))
+    workspace = await _render(AppController(ctx), restored=_queue_scope(), monkeypatch=monkeypatch)
+    group = _group(workspace, "2 copies")
+    await _open(workspace, group)
+    assert {"In Dune", "In Dune again"} <= set(_group_texts(group))
     ctx.close()
 
 
@@ -306,7 +334,7 @@ async def test_parts_of_one_book_offer_to_combine_the_folder(
     monkeypatch.setattr(ws, "combine_folder_dialog", lambda _c, folder, **_kw: asked.append(folder))
     workspace = await _render(AppController(ctx), restored=_queue_scope(), monkeypatch=monkeypatch)
     assert "Dune: one book listed in 2 parts" in workspace.labels()
-    _click_stop(workspace, workspace.button("Combine"))
+    _click_button(workspace, workspace.button("Combine"))
     assert asked == [tmp_path / "ingest" / "Dune"]
     ctx.close()
 

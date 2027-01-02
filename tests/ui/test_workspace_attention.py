@@ -22,6 +22,13 @@ from tests.ui.test_workspace_queue import _queue_scope
 from tests.ui.test_workspace_selection import _render, loop_registered  # noqa: F401
 
 
+def _glance_button(workspace, text: str):
+    """The button on the At a Glance tab. Details, built first, has one with the same text."""
+    panel = next(e for e in workspace._of("TabPanel") if e._props.get("name") == "state")
+    [button] = [e for e in panel.descendants() if type(e).__name__ == "Button" and e.text == text]
+    return button
+
+
 @pytest.fixture
 def conflicted(tmp_path: Path):
     """One book whose album tag ('Ph1') disagrees with its folder ('Porterhouse Blue')."""
@@ -51,7 +58,7 @@ async def test_use_the_folders_value_fixes_the_title_and_clears_the_finding(
 ):
     controller, book_id = conflicted
     workspace = await _render(controller, open_book_id=book_id)
-    assert 'folder "Porterhouse Blue" vs title "Ph1" (from the album tag)' in workspace.labels()
+    assert 'Folder "Porterhouse Blue" vs title "Ph1" (from the album tag)' in workspace.labels()
 
     workspace.click('Use "Porterhouse Blue"')
     await workspace.settle()
@@ -60,7 +67,7 @@ async def test_use_the_folders_value_fixes_the_title_and_clears_the_finding(
     assert stored.title == "Porterhouse Blue"
     assert stored.provenance["title"] == Provenance.MANUAL.value
     # The pane repainted: the finding is settled, so neither its detail nor the button remain.
-    assert not any(text and text.startswith('folder "Porterhouse Blue"')
+    assert not any(text and text.startswith('Folder "Porterhouse Blue"')
                    for text in workspace.labels())
     assert not any(b.text == 'Use "Porterhouse Blue"' for b in workspace._of("Button"))
     assert workspace.detail_title() == "Porterhouse Blue"
@@ -72,9 +79,7 @@ async def test_at_a_glance_offers_the_same_fix(loop_registered, conflicted):  # 
     tabs = next(t for t in workspace._of("Tabs") if t.value == "details")
     tabs.set_value("state")
     await workspace.settle()
-    # At a Glance draws its action buttons dense, which tells its button from the Details pane's.
-    [glance] = [b for b in workspace._of("Button")
-                if b.text == 'Use "Porterhouse Blue"' and b._props.get("dense")]
+    glance = _glance_button(workspace, 'Use "Porterhouse Blue"')
     for listener in list(glance._event_listeners.values()):
         if listener.type == "click":
             handle_event(listener.handler,
@@ -129,8 +134,7 @@ async def test_a_folder_name_queue_group_offers_the_folder_name(
     workspace = await _render(controller, restored=_queue_scope(), monkeypatch=monkeypatch)
     button = workspace.button('Use "Neal Stephenson"')
     assert button._props["aria-label"] == "Use the folder name Neal Stephenson as the author"
-    # The harness cannot dispatch a browser click, so the button's own click.stop listener is fired.
-    listener = next(v for v in button._event_listeners.values() if v.type == "click.stop")
+    listener = next(v for v in button._event_listeners.values() if v.type == "click")
     handle_event(listener.handler,
                  GenericEventArguments(sender=button, client=workspace._client, args={}))
     await workspace.settle()
@@ -145,8 +149,7 @@ async def test_at_a_glance_offers_the_folder_name_too(loop_registered, misnamed)
     tabs = next(t for t in workspace._of("Tabs") if t.value == "details")
     tabs.set_value("state")
     await workspace.settle()
-    [glance] = [b for b in workspace._of("Button")
-                if b.text == 'Use folder name "Neal Stephenson"' and b._props.get("dense")]
+    glance = _glance_button(workspace, 'Use folder name "Neal Stephenson"')
     for listener in list(glance._event_listeners.values()):
         if listener.type == "click":
             handle_event(listener.handler,

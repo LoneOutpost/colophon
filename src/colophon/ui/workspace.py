@@ -36,8 +36,8 @@ from colophon.core.detail_pane import DetailPane, Pane
 from colophon.core.fields import EDITABLE_FIELDS, field_provenance, get_field
 from colophon.core.filename_parser import compile_template
 from colophon.core.graph_resolve import _name_key
-from colophon.core.guidance import FOLDER_NAME_PHRASE, FixAction
-from colophon.core.models import BookState, BookUnit, FindingSeverity, Phase, PhaseState
+from colophon.core.guidance import FOLDER_NAME_PHRASE, FixAction, finding_phrase
+from colophon.core.models import BookState, BookUnit, FindingCode, Phase, PhaseState
 from colophon.core.normalize import FIELD_NORMALIZERS, NORMALIZABLE_FIELDS
 from colophon.core.perf import span
 from colophon.core.state_labels import state_badge_tooltip, state_description
@@ -49,13 +49,13 @@ from colophon.core.triage import (
     blocking_reason,
     confidence_bucket,
     has_blocking_error,
-    has_open_findings,
     sort_books,
     weak_identity_reason,
 )
 from colophon.core.view_state import snapshot_to_view, view_to_snapshot
 from colophon.services.ingest import auto_scan_needs_confirmation
 from colophon.ui import state_panel
+from colophon.ui.attention import AttentionActions, render_items
 from colophon.ui.chrome import (
     brand_mark,
     empty_state,
@@ -90,6 +90,7 @@ from colophon.ui.graph_view import (
     nodes_url_for_book,
     reclassify_folder_dialog,
 )
+from colophon.ui.repeat_notes import repeat_notes
 from colophon.ui.skeleton import skeleton_rows
 from colophon.ui.state_panel import _PHASE_ICONS, _PHASE_LABELS
 from colophon.ui.tabs import app_tabs
@@ -152,12 +153,6 @@ _STATE_BADGE: dict[BookState, tuple[str, str]] = {
     BookState.ORGANIZED: ("Organized", "info"),
     BookState.FAILED: ("Failed", "negative"),
     BookState.SKIPPED: ("Skipped", "neutral"),
-}
-
-_SEVERITY_BADGE: dict[FindingSeverity, tuple[str, str]] = {
-    FindingSeverity.ERROR: ("error", "negative"),
-    FindingSeverity.WARN: ("warning", "warning"),
-    FindingSeverity.INFO: ("info", "info"),
 }
 
 # The State facet filter's options — one per BookState, in lifecycle order. Kept exhaustive: a
@@ -304,6 +299,11 @@ def _render_cover(
             f"width:{width}px;height:{height}px;background:rgba(120,120,128,.15)"
         ):
             ui.icon("menu_book", color="grey-6").classes(icon)
+
+
+def _mixed_quality(book: BookUnit) -> str | None:
+    """What differs between the book's files, for the audio quality list."""
+    return next((f.detail for f in book.findings if f.code is FindingCode.MIXED_QUALITY), None)
 
 
 def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filter: str = "",
@@ -609,7 +609,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         The Details and At a Glance buttons each repainted a different subset, so the dismissed
         finding stayed on screen until a refresh."""
         controller.acknowledge_finding(b, key)
-        ui.notify("Acknowledged", type="info")
+        ui.notify("Dismissed", type="info")
         repaint(nav=True, list=True, status=True, detail_book_id=b.id)
 
     async def _use_suggested(b, item, button) -> None:
@@ -651,41 +651,6 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         """The Attention fix for a folder-name conflict: the author folder above `b` takes its name."""
         await _accept_folder_name(
             button, item.suggested, lambda: controller.accept_folder_name_for(b), b)
-
-    def render_attention_pane(book) -> None:
-        items = attention_items(book, controller._active_findings(book))
-        with ui.column().classes("w-full gap-2"):
-            for item in items:
-                icon, color = _SEVERITY_BADGE[item.severity]
-                with ui.row().classes("items-center gap-2"):
-                    ui.icon(icon).props(f"color={color}")
-                    ui.label(item.detail)
-                ui.label(item.suggestion).classes("colophon-muted text-caption")
-                with ui.row().classes("gap-2"):
-                    if FixAction.USE_SUGGESTED in item.actions and item.suggested:
-                        use_btn = ui.button(f'Use "{item.suggested}"', icon="done").props(
-                            "flat color=primary")
-                        use_btn.on_click(
-                            lambda i=item, b=book, btn=use_btn: _use_suggested(b, i, btn))
-                    if FixAction.USE_FOLDER_NAME in item.actions and item.suggested:
-                        name_btn = ui.button(f'Use folder name "{item.suggested}"',
-                                             icon="drive_file_rename_outline").props(
-                            "flat color=primary")
-                        name_btn.on_click(
-                            lambda i=item, b=book, btn=name_btn: _use_folder_name(b, i, btn))
-                    if FixAction.ACKNOWLEDGE in item.actions and item.key is not None:
-                        ui.button(
-                            "Acknowledge",
-                            on_click=lambda k=item.key, b=book: _acknowledge(b, k),
-                        ).props("flat color=primary")
-                    if FixAction.DELETE in item.actions:
-                        def _del(b=book) -> None:
-                            _delete_book_items(b)
-                        ui.button(
-                            "Remove" if book.missing else "Delete from disk",
-                            icon="delete_outline" if book.missing else "delete_forever",
-                            on_click=_del,
-                        ).props("flat color=negative")
 
     def _delete_book_from_disk_flow(b) -> None:
         """Delete a book's audio files (and its folder if no audio remains) from disk — the shared
@@ -923,7 +888,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
 
                 with ui.row().classes("w-full no-wrap items-start q-gutter-md colophon-detail-body"):
                     # Left aside: cover, status, location.
-                    with ui.column().classes("items-center q-gutter-xs").style("width: 120px; flex: 0 0 120px"):
+                    with ui.column().classes("items-center q-gutter-xs colophon-detail-aside"):
                         _render_cover(book, width=112, height=168, icon="text-h2")
                         _cval, _ccolor, _ctip = identity_badge(book)
                         ui.badge(_cval).props(f"color={_ccolor}").tooltip(_ctip)
@@ -960,9 +925,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         if controller._active_findings(book) or book.missing:
                             with ui.element("div").classes("colophon-attention w-full q-mb-sm"):
                                 with ui.row().classes("items-center q-gutter-xs q-mb-xs"):
-                                    ui.icon("warning_amber", size="1.125rem").classes("text-warning")
-                                    ui.label("Attention").classes("text-subtitle2")
-                                render_attention_pane(book)
+                                    heading("Attention", 3).classes("text-subtitle2")
+                                render_items(attention_items(book, controller._active_findings(book)),
+                                             book, _attn, controller.source_label,
+                                             hide=frozenset({FixAction.FILES}))
                                 ui.button(
                                     "Full details in At a Glance", icon="visibility",
                                     on_click=lambda: _tabs.set_value("state"),
@@ -1431,6 +1397,56 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     _paged_list(len(chapters), _chapter_row, "chapters_shown", "chapters",
                                 props="dense")
 
+            # What the Attention buttons do, on either tab.
+            async def _organize(b=book) -> None:
+                await persist_dialog(
+                    controller, refresh_all=_refresh_all,
+                    selected_ids={b.id}, clear_selection=_clear_selection,
+                )
+
+            def _reprobe(b=book) -> None:
+                if controller.reprobe_book(b):
+                    ui.notify("The file can be read now")
+                else:
+                    ui.notify(
+                        "Still no readable audio. Replace the file first.", type="warning"
+                    )
+                refresh_list()
+                show_detail(b.id)
+
+            def _fix_extension(b=book) -> None:
+                n = controller.fix_extension_mismatches(b)
+                ui.notify(f"Renamed {n} file(s) to the correct extension" if n
+                          else "No files needed renaming",
+                          type="positive" if n else "info")
+                refresh_list()
+                show_detail(b.id)
+
+            async def _rerun_one(b: BookUnit, phase: Phase) -> None:
+                # Pregrouped, targeted re-run over this title's grouped files: the full flow
+                # (Search re-reads the files off disk, Categorize/Identify re-derive from the
+                # cached ones) with the folder's grouping frozen so nothing re-clusters.
+                result = await asyncio.to_thread(controller.rerun_book_pipeline, [b], phase)
+                _rerun_notify(result)
+                # The re-run can churn b's id, so follow the book to its surviving id (fall
+                # back to b.id, which renders the empty state if it truly vanished).
+                target = await asyncio.to_thread(controller.resolve_detail_target, b)
+                repaint(list=True, status=True, detail_book_id=target or b.id)
+
+            _attn = AttentionActions(
+                reprobe=_reprobe,
+                organize=_organize,
+                files=lambda: _tabs.set_value("details"),
+                matches=lambda b=book: compare_dialog(
+                    controller, b, show_detail=show_detail, refresh_list=refresh_list),
+                acknowledge=lambda key, b=book: _acknowledge(b, key),
+                delete=lambda b=book: _delete_book_items(b),
+                rerun_phase=_rerun_one,
+                fix_extension=_fix_extension,
+                use_suggested=lambda item, btn, b=book: _use_suggested(b, item, btn),
+                use_folder_name=lambda item, btn, b=book: _use_folder_name(b, item, btn),
+            )
+
             with ui.tabs().props("dense no-caps").classes("w-full") as _tabs:
                 ui.tab("details", label="Details", icon="edit")
                 ui.tab("state", label="At a Glance", icon="visibility")
@@ -1441,54 +1457,6 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 with ui.tab_panel("details").classes("q-pa-none"):
                     _details_body()
                 with ui.tab_panel("state").classes("q-pa-none"):
-                    async def _organize(b=book) -> None:
-                        await persist_dialog(
-                            controller, refresh_all=_refresh_all,
-                            selected_ids={b.id}, clear_selection=_clear_selection,
-                        )
-
-                    def _reprobe(b=book) -> None:
-                        if controller.reprobe_book(b):
-                            ui.notify("Re-probed — the file now reads")
-                        else:
-                            ui.notify(
-                                "Still no readable audio — replace the file first", type="warning"
-                            )
-                        refresh_list()
-                        show_detail(b.id)
-
-                    def _fix_extension(b=book) -> None:
-                        n = controller.fix_extension_mismatches(b)
-                        ui.notify(f"Renamed {n} file(s) to the correct extension" if n
-                                  else "No files needed renaming",
-                                  type="positive" if n else "info")
-                        refresh_list()
-                        show_detail(b.id)
-
-                    async def _rerun_one(b: BookUnit, phase: Phase) -> None:
-                        # Pregrouped, targeted re-run over this title's grouped files: the full flow
-                        # (Search re-reads the files off disk, Categorize/Identify re-derive from the
-                        # cached ones) with the folder's grouping frozen so nothing re-clusters.
-                        result = await asyncio.to_thread(controller.rerun_book_pipeline, [b], phase)
-                        _rerun_notify(result)
-                        # The re-run can churn b's id, so follow the book to its surviving id (fall
-                        # back to b.id, which renders the empty state if it truly vanished).
-                        target = await asyncio.to_thread(controller.resolve_detail_target, b)
-                        repaint(list=True, status=True, detail_book_id=target or b.id)
-
-                    _attn = state_panel.AttentionActions(
-                        reprobe=_reprobe,
-                        organize=_organize,
-                        files=lambda: _tabs.set_value("details"),
-                        matches=lambda b=book: compare_dialog(
-                            controller, b, show_detail=show_detail, refresh_list=refresh_list),
-                        acknowledge=lambda key, b=book: _acknowledge(b, key),
-                        delete=lambda b=book: _delete_book_items(b),
-                        rerun_phase=_rerun_one,
-                        fix_extension=_fix_extension,
-                        use_suggested=lambda item, btn, b=book: _use_suggested(b, item, btn),
-                        use_folder_name=lambda item, btn, b=book: _use_folder_name(b, item, btn),
-                    )
                     state_panel.render(controller, book, actions=_attn)
 
         # Cycling books on At a Glance holds the scroll offset; Details opens at the top.
@@ -1841,10 +1809,12 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         ui.badge("Missing" if book.missing else "Error").props(
                             "color=negative"
                         ).tooltip(blocking_reason(book) or "Blocking problem")
-                    if has_open_findings(book):
-                        ui.icon("warning_amber", size="1.125rem").classes("text-warning").tooltip(
-                            "In your queue: see At a Glance"
-                        )
+                    if findings := controller._active_findings(book):
+                        problems = "; ".join(dict.fromkeys(finding_phrase(f) for f in findings))
+                        name_control(
+                            ui.icon("warning_amber", size="1.125rem").classes("text-warning").props(
+                                "role=img aria-hidden=false").tooltip(f"Needs review: {problems}"),
+                            f"Needs review: {problems}")
                 series = book.series[0].name if book.series else ""
                 author = ", ".join(book.authors) or "unknown author"
                 line2 = f"{author} · {series}" if series else author
@@ -1910,7 +1880,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             return
         with _list_el["el"]:
             for book in books[start:end]:
-                _build_row(book)
+                _build_row(book, note=_mixed_quality(book) if scope["kind"] == "check_quality" else None)
         _list_view["rendered"] = end
         _update_list_footer()
 
@@ -2072,20 +2042,37 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         ui.notify(f"Kept as separate books: {group.books[0].title}")
         repaint(list=True, nav=True, status=True)
 
-    def _repeat_actions(group) -> None:
-        """What settles copies or parts of one book: join the parts, or leave them as they are.
-        Removing a copy is left to the book itself, where its files are in view."""
-        title = group.books[0].title
-        if group.kind == "parts" and controller.can_combine(group.books):
-            combine_btn = ui.button("Combine", icon="merge").props("flat dense no-caps")
-            combine_btn.props["aria-label"] = f"Combine the parts of {title} into one book"
-            combine_btn.on("click.stop", lambda: combine_folder_dialog(
-                controller, group.cause.path,
-                on_done=lambda: repaint(list=True, nav=True, status=True)))
-        keep = "Keep both" if len(group.books) == 2 else "Keep all"
-        keep_btn = ui.button(keep, icon="done").props("flat dense no-caps")
-        keep_btn.props["aria-label"] = f"{keep} entries for {title}"
-        keep_btn.on("click.stop", lambda: _keep_repeat(group))
+    def _group_actions(group) -> None:
+        """What settles a group, then a way to look at its folder. Names are set directly: in a props
+        string, a quote in a folder name could add a ':prop', which NiceGUI evaluates as JavaScript."""
+        if group.dismiss_key:
+            title = group.books[0].title
+            # Removing a copy is left to the book itself, where its files are in view.
+            if group.kind == "parts" and controller.can_combine(group.books):
+                name_control(
+                    ui.button("Combine", icon="merge", on_click=lambda: combine_folder_dialog(
+                        controller, group.cause.path,
+                        on_done=lambda: repaint(list=True, nav=True, status=True),
+                    )).props("outline dense no-caps"),
+                    f"Combine the parts of {title} into one book")
+            keep = "Keep both" if len(group.books) == 2 else "Keep all"
+            name_control(
+                ui.button(keep, icon="done", on_click=lambda: _keep_repeat(group)).props(
+                    "flat dense no-caps"),
+                f"{keep} entries for {title}")
+        if group.cause.kind != "folder":
+            return
+        path = group.cause.path
+        if group.phrase == FOLDER_NAME_PHRASE:
+            name_btn = ui.button(f'Use "{path.name}"', icon="drive_file_rename_outline").props(
+                "outline dense no-caps")
+            name_control(name_btn, f"Use the folder name {path.name} as the author")
+            name_btn.on_click(lambda: _use_group_folder_name(path, name_btn))
+            name_btn.tooltip("Make the folder's name the author of every book under it")
+        name_control(
+            ui.button("Review folder", icon="account_tree",
+                      on_click=lambda: ui.navigate.to(folder_tree_url(path))).props("flat dense no-caps"),
+            f"Review folder {path.name}").tooltip(str(path))
 
     def _render_queue_group(group) -> None:
         if group.cause.kind == "book" and len(group.books) == 1:
@@ -2096,28 +2083,18 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         _queue_view["entries"].append((group, key))
         is_open = key in _queue_view["open"]
         icon, color = _QUEUE_ICON[group.kind]
-        exp = ui.expansion(value=is_open).classes("w-full colophon-queue-group")
-        with exp.add_slot("header"), ui.row().classes("items-center w-full q-gutter-sm queue-group-head"):
-            ui.icon(icon, color=color, size="1.25rem")
-            ui.label(group.label).classes("col ellipsis queue-group-label").tooltip(group.label)
-            if group.cause.kind == "folder":
-                path = group.cause.path
-                # click.stop: opening the Tree must not also toggle the group.
-                # aria-labels are set directly: in a props string, a quote in the folder name could
-                # add a ':prop', which NiceGUI evaluates as JavaScript.
-                review_btn = ui.button("Review folder", icon="account_tree").props("flat dense no-caps")
-                review_btn.props["aria-label"] = f"Review folder {path.name}"
-                review_btn.on(
-                    "click.stop", lambda p=path: ui.navigate.to(folder_tree_url(p))
-                ).tooltip(str(path))
-                if group.phrase == FOLDER_NAME_PHRASE:
-                    name_btn = ui.button(f'Use "{path.name}"', icon="drive_file_rename_outline")
-                    name_btn.props("flat dense no-caps")
-                    name_btn.props["aria-label"] = f"Use the folder name {path.name} as the author"
-                    name_btn.on("click.stop", lambda p=path, btn=name_btn: _use_group_folder_name(p, btn))
-                    name_btn.tooltip("Make the folder's name the author of every book under it")
-            if group.dismiss_key:
-                _repeat_actions(group)
+        # The expansion is only the header. Its buttons and rows sit beside it, because the header is
+        # itself a button and a screen reader cannot reach buttons inside one.
+        with ui.element("div").classes("w-full colophon-queue-group").props("role=listitem"):
+            exp = ui.expansion(value=is_open).classes("w-full")
+            with exp.add_slot("header"):
+                ui.icon(icon, color=color, size="1.25rem")
+                ui.label(group.label).classes("col queue-group-label")
+            if group.dismiss_key or group.cause.kind == "folder":
+                with ui.row().classes("queue-group-actions"):
+                    _group_actions(group)
+            rows = ui.list().props("separator dense").classes("w-full")
+        rows.set_visibility(is_open)
         # A group's rows are built on first open, not up front: a big folder cause can hold
         # hundreds of books, and every collapsed row would still cost its DOM.
         built = {"done": False}
@@ -2126,9 +2103,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             if built["done"]:
                 return
             built["done"] = True
-            with exp, ui.list().props("separator dense").classes("w-full"):
-                for b in group.books:
-                    _build_row(b)
+            notes = repeat_notes(group.books) if group.dismiss_key else [None] * len(group.books)
+            with rows:
+                for b, note in zip(group.books, notes, strict=True):
+                    _build_row(b, note=note)
 
         def _toggled(e) -> None:
             if e.value:
@@ -2136,6 +2114,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 _fill()
             else:
                 _queue_view["open"].discard(key)
+            rows.set_visibility(e.value)
 
         if is_open:
             _fill()

@@ -7,14 +7,12 @@ pipeline phases, identification scoring, classification signals, and findings.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from datetime import datetime
 from typing import NamedTuple
 
 from nicegui import ui
 
-from colophon.core.attention import AttentionItem, attention_items
+from colophon.core.attention import attention_items
 from colophon.core.guidance import FixAction, review_guidance
 from colophon.core.models import (
     BookState,
@@ -27,28 +25,10 @@ from colophon.core.phases import state_of
 from colophon.core.provenance import provenance_label, provenance_tooltip
 from colophon.core.review import review_reasons
 from colophon.core.state_labels import phase_state_description, state_description
+from colophon.ui.attention import AttentionActions, action_button, render_items
 from colophon.ui.chrome import outline_badge
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class AttentionActions:
-    """Behaviors the At-a-Glance Attention section triggers, supplied by the workspace
-    (which owns the dialogs, tab control, selection, and navigation)."""
-
-    reprobe: Callable[[], None]
-    organize: Callable[[], None]
-    files: Callable[[], None]
-    matches: Callable[[], None]
-    acknowledge: Callable[[str], None]   # takes a Finding.key, not a bare code
-    delete: Callable[[], None]
-    rerun_phase: Callable[[BookUnit, Phase], Awaitable[None]]
-    fix_extension: Callable[[], None]
-    # Writes a conflict item's folder value into its field; gets the button so it can show busy.
-    use_suggested: Callable[[AttentionItem, ui.button], Awaitable[None]]
-    # Makes a folder-name item's author folder take its own name as author; also gets the button.
-    use_folder_name: Callable[[AttentionItem, ui.button], Awaitable[None]]
 
 
 _PHASE_LABELS: dict[Phase, str] = {
@@ -197,19 +177,6 @@ def _render_embedded_tags(controller, book: BookUnit) -> None:
                 ui.label(value).classes("col")
 
 
-_ACTION_META: dict[FixAction, tuple[str, str]] = {
-    FixAction.REPROBE: ("Re-probe", "timer"),
-    FixAction.ORGANIZE: ("Open Persist", "save"),
-    FixAction.FILES: ("Files", "folder"),
-    FixAction.MATCHES: ("Find matches", "travel_explore"),
-    FixAction.ACKNOWLEDGE: ("Acknowledge", "check"),
-    FixAction.DELETE: ("Delete", "delete"),
-    FixAction.FIX_EXTENSION: ("Fix extension", "edit"),
-    FixAction.USE_SUGGESTED: ("Use the folder's value", "done"),  # labelled with the value itself
-    FixAction.USE_FOLDER_NAME: ("Use folder name", "drive_file_rename_outline"),  # and the name
-}
-
-
 def render(controller, book: BookUnit, *, actions: AttentionActions) -> None:
     """Read-only At-a-Glance tab for one book: derived state + confidence header, the phase
     timeline (with reserved, disabled per-phase re-run buttons), the confidence-signal
@@ -222,33 +189,6 @@ def render(controller, book: BookUnit, *, actions: AttentionActions) -> None:
     )
 
     logger.debug(f"rendering At a Glance tab for book {book.id}")
-
-    def _action_button(action: FixAction, item: AttentionItem | None = None) -> None:
-        text, icon = _ACTION_META[action]
-        if action is FixAction.USE_SUGGESTED:
-            if item is None or not item.suggested:
-                return
-            button = ui.button(f'Use "{item.suggested}"', icon=icon).props("flat dense no-caps")
-            button.on_click(lambda i=item, btn=button: actions.use_suggested(i, btn))
-            return
-        if action is FixAction.USE_FOLDER_NAME:
-            if item is None or not item.suggested:
-                return
-            button = ui.button(f'{text} "{item.suggested}"', icon=icon).props("flat dense no-caps")
-            button.on_click(lambda i=item, btn=button: actions.use_folder_name(i, btn))
-            return
-        ack_key = item.key if item is not None else None
-        handlers: dict[FixAction, Callable[[], None]] = {
-            FixAction.REPROBE: actions.reprobe,
-            FixAction.ORGANIZE: actions.organize,
-            FixAction.FILES: actions.files,
-            FixAction.MATCHES: actions.matches,
-            FixAction.ACKNOWLEDGE: ((lambda k=ack_key: actions.acknowledge(k)) if ack_key
-                                    else (lambda: None)),
-            FixAction.DELETE: actions.delete,
-            FixAction.FIX_EXTENSION: actions.fix_extension,
-        }
-        ui.button(text, icon=icon, on_click=handlers[action]).props("flat dense no-caps")
 
     with ui.column().classes("w-full q-gutter-xs q-pa-sm"):
         with ui.row().classes("items-center q-gutter-sm"):
@@ -280,7 +220,7 @@ def render(controller, book: BookUnit, *, actions: AttentionActions) -> None:
             with ui.row().classes("q-pl-lg q-gutter-xs"):
                 ui.label(review_guidance().suggestion).classes("colophon-muted text-caption")
             with ui.row().classes("q-pl-lg q-gutter-xs q-mb-sm"):
-                _action_button(FixAction.MATCHES)
+                action_button(FixAction.MATCHES, actions, book)
         _render_identification(book)
         _render_embedded_tags(controller, book)
 
@@ -378,16 +318,5 @@ def render(controller, book: BookUnit, *, actions: AttentionActions) -> None:
                         "colophon-muted text-caption q-pl-lg"
                     )
                     with ui.row().classes("q-pl-lg q-gutter-xs"):
-                        _action_button(FixAction.ORGANIZE)
-            for item in attention_items(book, findings):
-                fc = {"error": "negative", "warn": "warning", "info": "info"}.get(
-                    item.severity.value, "grey-6"
-                )
-                with ui.column().classes("w-full q-gutter-none q-mb-sm"):
-                    with ui.row().classes("items-center w-full no-wrap q-gutter-sm"):
-                        ui.icon("flag", color=fc, size="1rem")
-                        ui.label(item.detail).classes("col text-caption")
-                    ui.label(item.suggestion).classes("colophon-muted text-caption q-pl-lg")
-                    with ui.row().classes("q-pl-lg q-gutter-xs"):
-                        for action in item.actions:
-                            _action_button(action, item)
+                        action_button(FixAction.ORGANIZE, actions, book)
+            render_items(attention_items(book, findings), book, actions, controller.source_label)

@@ -18,7 +18,7 @@ from colophon.core.sequence_marker import find_parts
 _NUM = re.compile(r"\d+")
 
 
-def _natural_key(name: str) -> tuple:
+def natural_key(name: str) -> tuple:
     """A numeric-aware sort key: digit runs compare as integers ('Part 2' < 'Part 10')."""
     parts = _NUM.split(name)
     nums = [int(n) for n in _NUM.findall(name)]
@@ -89,7 +89,7 @@ def resolve_part_order(
     by_part = _complete_part_order(files)     # canonical 'N of M', complete 1..M
     if by_part is not None:
         return by_part
-    keys = [_natural_key(f.path.name) for f in files]
+    keys = [natural_key(f.path.name) for f in files]
     if len(set(keys)) != len(files):
         # Colliding basenames: borrow the disc number from each file's folder before giving up.
         disc_keys = _disc_disambiguated(files, keys)

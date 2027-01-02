@@ -8,7 +8,6 @@ from colophon.core.models import (
     BLOCKING_FINDINGS,
     BookState,
     BookUnit,
-    active_findings,
     has_identity_doubt,
 )
 
@@ -106,12 +105,6 @@ def missing_fields(book: BookUnit) -> set[str]:
     if book.publish_year is None:
         out.add("year")
     return out
-
-
-def has_open_findings(book: BookUnit) -> bool:
-    """True when the book has an unacknowledged, user-facing structural finding (retired findings
-    like LOOSE_IN_AUTHOR do not count)."""
-    return bool(active_findings(book))
 
 
 def has_blocking_error(book: BookUnit) -> bool:
