@@ -55,6 +55,47 @@ async def test_a_row_says_how_far_off_it_is_and_can_be_kept(loop_registered, tmp
     ctx.close()
 
 
+async def test_the_answers_are_part_of_the_books_row(loop_registered, tmp_path, monkeypatch):  # noqa: F811
+    # Beside the row they broke the list for screen readers, and focus was lost when the row went away.
+    ctx, ctrl = _library(tmp_path)
+    workspace = await _render(ctrl, restored=_queue_scope("check_edition"), monkeypatch=monkeypatch)
+    row = next(e for e in workspace._of("Item") if "data-row" in e._props)
+    buttons = [d.text for d in row.descendants() if type(d).__name__ == "Button"]
+    assert buttons == ["Find another edition", "Keep edition"]
+    opens_book = next(d for d in row.descendants() if "data-opens-book" in d._props)
+    assert not [d for d in opens_book.descendants() if type(d).__name__ == "Button"]
+    ctx.close()
+
+
+async def test_keeping_an_edition_leaves_the_list_where_it_was(loop_registered, tmp_path, monkeypatch):  # noqa: F811
+    # Going back to the top hid the book that had just been given focus, and drawing only the first
+    # page again moved focus to the last book on it.
+    ctx, ctrl = _library(tmp_path)
+    first = ctx.books.list_all()[0]
+    for n in range(69):
+        book = first.model_copy(deep=True)
+        book.id, book.title, book.source_folder = f"more-{n}", f"More {n:02}", tmp_path / "ingest" / f"m{n}"
+        ctx.books.upsert(book)
+    workspace = await _render(ctrl, restored=_queue_scope("check_edition"), monkeypatch=monkeypatch)
+    for _ in range(55):
+        workspace.focus_next_row()
+    await workspace.settle()
+
+    def rows():
+        return [e for e in workspace._of("Item") if "data-row" in e._props]
+
+    assert len(rows()) == 70
+    scrolled = []
+    monkeypatch.setattr(ui.scroll_area, "scroll_to", lambda self, **kw: scrolled.append(kw))
+    _click_button(workspace, [b for b in workspace._of("Button") if b.text == "Keep edition"][54])
+    await workspace.settle()
+    assert (len(rows()), scrolled) == (69, [])
+    workspace.choose_nav("All books")          # another list still starts at its top, one page long
+    await workspace.settle()
+    assert (len(rows()), scrolled) == (50, [{"percent": 0.0}])
+    ctx.close()
+
+
 async def test_lengths_are_looked_up_only_when_asked(loop_registered, tmp_path, monkeypatch):  # noqa: F811
     ctx, ctrl = _library(tmp_path, known=False)
     workspace = await _render(ctrl, restored=_queue_scope("check_edition"), monkeypatch=monkeypatch)

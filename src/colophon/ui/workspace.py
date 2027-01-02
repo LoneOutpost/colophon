@@ -14,6 +14,8 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from nicegui import app, background_tasks, ui
@@ -178,7 +180,7 @@ _SORT_OPTIONS = {"title": "Title A-Z", "conf_asc": "Worst first", "conf_desc": "
 
 # Status-bar state badges: (BookState value, short label, color). Shown only when count > 0.
 _STATUS_BADGES = [
-    ("detected", "Detected", "grey-6"),
+    ("detected", "Detected", "grey-7"),
     ("identified", "Identified", "grey-7"),
     ("needs_review", "Unsure", "warning"),
     ("ready", "Ready", "positive"),
@@ -460,7 +462,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     view: dict[str, object] = {
         "multiselect": False, "group_by": "author",
     }
-    _list_view: dict[str, object] = {"books": [], "rendered": 0}
+    _list_view: dict[str, object] = {"books": [], "rendered": 0, "sig": None}
     _list_el: dict[str, object] = {"el": None}      # the ui.list() holding rows
     # Navigator entity rows are windowed the same way the book list is: a slice is
     # rendered up front and the rest fill in on scroll. `pending` holds one zero-arg
@@ -599,6 +601,11 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         books = [b for b in controller.library_tree().all_books
                  if _in_folder(b) and _matches_filter(b, conditions)]
         return apply_facets(books, view["facets"])
+
+    def _list_signature() -> tuple[str, ...]:
+        """Which list is on screen: its scope and filters. Only an author, series or phase has a key."""
+        return (str(scope["kind"]), str(scope["key"]), str(folder_filter["path"]),
+                book_filter["text"], repr(view["facets"]))
 
     def _filters_active() -> bool:
         return bool(book_filter["text"].strip() or folder_filter["path"]
@@ -1774,12 +1781,14 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         _after_select()
         _persist_view()
 
-    def _build_row(book, note: str | None = None, *, wrap_note: bool = False) -> None:
-        # `note` (the Queue's reason for a lone book) renders as a caption under the byline.
+    def _build_row(book, note: str | None = None, actions: Callable[[], None] | None = None) -> None:
+        # `note` (the Queue's reason for a lone book) renders as a caption under the byline, and
+        # `actions` builds buttons along the bottom of the row.
         # Every book is always individually selectable. The leading checkbox
         # toggles selection; clicking the title section opens the detail view.
         # Rows are keyboard-navigable; the focused row is tinted.
         item = ui.item().classes("book-row")
+        item.props["data-row"] = book.id
         row_elements.setdefault(book.id, []).append(item)
         if book.id == focus["id"]:
             item.classes("book-row-focused")
@@ -1791,7 +1800,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 ).props("dense"), f"Select {book.title or 'untitled book'}"))
             with ui.item_section().props("avatar"):
                 _render_cover(book, width=36, height=54, thumb=True)
-            with ui.item_section().classes("cursor-pointer").on(
+            with ui.item_section().classes("cursor-pointer").props("data-opens-book").on(
                 "click", lambda bid=book.id: (_set_focus(bid), _show_pane("details"))
             ):
                 # Line 1 is the title and only the judgements about it (confidence, state,
@@ -1799,9 +1808,14 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 # pane width the title collapsed to 0px while "9h 34m" wrapped over two lines: every
                 # row showed its bitrate and not its name.
                 with ui.row().classes("items-center w-full q-gutter-xs book-row-line1"):
+                    # A link, because Enter opens the book and Space selects it. Its click reaches the
+                    # section. Focus moved by list_focus.js is already known here, so it is not sent.
                     ui.label(book.title or "(untitled)").classes(
                         "colophon-book-title col ellipsis"
-                    ).tooltip(book.title or "(untitled)")
+                    ).props("role=link tabindex=0 data-book-title").tooltip(
+                        book.title or "(untitled)"
+                    ).on("focus", lambda bid=book.id: _mark_focus(bid),
+                         js_handler="(e) => { if (!window.colophonMovingFocus) emit(); }")
                     _cval, _ccolor, _ctip = identity_badge(book)
                     ui.badge(_cval).props(f"color={_ccolor}").tooltip(_ctip)
                     _state_badge(book)
@@ -1832,9 +1846,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         ).tooltip(f"{field.capitalize()}: {controller.source_tooltip(prov)}")
                 if note:
                     # Muted, not text-warning: the warning hue misses AA as text on the dark surface.
-                    caption = ui.label(note).classes("text-caption colophon-muted")
-                    if not wrap_note:
-                        caption.classes("ellipsis").tooltip(note)
+                    ui.label(note).classes("text-caption colophon-muted book-row-note")
                 # Line 3: the file facts, then genre/tag chips. Kept on one line, never wrapped.
                 total = sum(sf.duration_seconds for sf in book.source_files)
                 quality = book_quality_summary(book.source_files)
@@ -1864,6 +1876,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                             ).classes("colophon-tag-chip colophon-tag-more").tooltip(
                                 " · ".join(rest)
                             )
+            if actions is not None:
+                item.classes("book-row-wrap")
+                with ui.row().classes("book-row-actions"):
+                    actions()
 
     def _update_list_footer() -> None:
         el = _list_footer["el"]
@@ -1882,24 +1898,24 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         repaint(list=True, nav=True)
 
     def _edition_actions(book) -> None:
-        with ui.row().classes("book-row-actions"):
-            name_control(
-                ui.button("Find another edition", icon="travel_explore", on_click=lambda: compare_dialog(
-                    controller, book, show_detail=show_detail, other_editions=True,
-                    refresh_list=lambda: repaint(list=True, nav=True, status=True),
-                )).props("outline dense no-caps"),
-                f"Find another edition of {book.title}")
-            name_control(
-                ui.button("Keep edition", icon="done", on_click=lambda: _keep_edition(book)).props(
-                    "flat dense no-caps"),
-                f"Keep edition for {book.title}")
+        name_control(
+            ui.button("Find another edition", icon="travel_explore", on_click=lambda: compare_dialog(
+                controller, book, show_detail=show_detail, other_editions=True,
+                refresh_list=lambda: repaint(list=True, nav=True, status=True),
+            )).props("outline dense no-caps"),
+            f"Find another edition of {book.title}")
+        name_control(
+            ui.button("Keep edition", icon="done", on_click=lambda: _keep_edition(book)).props(
+                "flat dense no-caps"),
+            f"Keep edition for {book.title}")
 
     def _edition_lookup() -> None:
         """Offer to ask for the lengths not known yet. Asking sends IDs out, so it waits for a click."""
         ids = controller.editions_to_look_up()
         if not ids:
             return
-        with ui.column().classes("w-full q-pa-sm gap-2"):
+        with ui.column().classes("w-full q-pa-sm gap-2") as box:
+            box.props["data-row"] = "edition-lookup"   # focus goes to the first book once it is gone
             ui.label(
                 "Compares each book's length with the edition its Audible ID names. A large difference "
                 "can mean the ID belongs to another recording. Looking up a length sends the ID to "
@@ -1923,10 +1939,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
 
         button.on_click(single_flight(_run))
 
-    def _render_more() -> None:
+    def _render_more(upto: int = 0) -> None:
         books = _list_view["books"]
         start = _list_view["rendered"]
-        end = min(start + _PAGE, len(books))
+        end = min(max(start + _PAGE, upto), len(books))
         if start >= end or _list_el["el"] is None:
             return
         editions = scope["kind"] == "check_edition"
@@ -1935,9 +1951,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             for book in books[start:end]:
                 if scope["kind"] == "check_quality":
                     notes[book.id] = _mixed_quality(book)
-                _build_row(book, note=notes.get(book.id), wrap_note=editions)
-                if editions:
-                    _edition_actions(book)
+                _build_row(book, note=notes.get(book.id),
+                           actions=partial(_edition_actions, book) if editions else None)
         _list_view["rendered"] = end
         _update_list_footer()
 
@@ -1980,6 +1995,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     def refresh_list() -> None:
         with span("list render"):
             _refresh_list()
+        with list_container:   # the control that asked for this may have been in the old list
+            ui.run_javascript("window.colophonRestoreFocus?.()")
 
     def _refresh_list() -> None:
         list_container.clear()
@@ -1997,8 +2014,12 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             return
         _queue_view.update(open=set(), sig=None)
         books = _visible_books()
-        _list_view["books"] = books
-        _list_view["rendered"] = 0
+        # As in the Queue: after an action on the same list, draw as many rows as before and leave the
+        # scroll alone, so the book that gets focus is there and in view.
+        sig = (*_list_signature(), view["sort"])
+        same_view = sig == _list_view["sig"]
+        was_shown = _list_view["rendered"] if same_view else 0
+        _list_view.update(books=books, rendered=0, sig=sig)
         _sync_deselect_btn()   # the visible set changed -> re-label deselect (visible vs all)
         with list_container:
             if scope["kind"] == "check_edition":
@@ -2028,8 +2049,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 return
             _list_el["el"] = ui.list().props("separator dense").classes("w-full")
             _list_footer["el"] = ui.label().classes("text-caption colophon-muted q-pa-sm")
-        _render_more()
-        if list_scroll is not None:
+        _render_more(upto=was_shown)
+        if not same_view and list_scroll is not None:
             list_scroll.scroll_to(percent=0.0)
 
     def _render_queue(was_rendered: int = 0) -> None:
@@ -2042,7 +2063,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         open groups open, as many groups rendered and the scroll where it was; a new scope or filter
         starts closed at the top."""
         queue = controller.review_queue(_queue_candidates())
-        sig = (scope["key"], str(folder_filter["path"]), book_filter["text"], repr(view["facets"]))
+        sig = _list_signature()
         same_view = sig == _queue_view["sig"]
         if not same_view:
             _queue_view.update(open=set(), sig=sig)
@@ -2050,8 +2071,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         # Distinct queued books, for the selection helpers. rendered == len keeps the book-row
         # windowing (_render_more, _ensure_rendered, the scroll handler) out of queue mode; the
         # queue windows its own entries below.
-        _list_view["books"] = list({b.id: b for g in queue.groups for b in g.books}.values())
-        _list_view["rendered"] = len(_list_view["books"])
+        queued = list({b.id: b for g in queue.groups for b in g.books}.values())
+        _list_view.update(books=queued, rendered=len(queued), sig=None)
         _sync_deselect_btn()
         with list_container:
             if not queue.groups:
@@ -2148,7 +2169,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         icon, color = _QUEUE_ICON[group.kind]
         # The expansion is only the header. Its buttons and rows sit beside it, because the header is
         # itself a button and a screen reader cannot reach buttons inside one.
-        with ui.element("div").classes("w-full colophon-queue-group").props("role=listitem"):
+        with ui.element("div").classes("w-full colophon-queue-group").props("role=listitem") as box:
+            box.props["data-row"] = repr(key)
             exp = ui.expansion(value=is_open).classes("w-full")
             with exp.add_slot("header"):
                 ui.icon(icon, color=color, size="1.25rem")
@@ -2184,22 +2206,21 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         exp.on_value_change(_toggled)
 
     # --- keyboard navigation ---
-    def _set_focus(book_id: str) -> None:
-        """Focus a book row: tint it, open it in Details, and scroll it into view."""
-        _ensure_rendered(book_id)
+    def _mark_focus(book_id: str) -> None:
+        """Tint a book's row as the one the list shortcuts act on."""
         old = focus["id"]
         focus["id"] = book_id
         for item in row_elements.get(old, []) if old else []:
             item.classes(remove="book-row-focused")
-        copies = row_elements.get(book_id, [])
-        for item in copies:
+        for item in row_elements.get(book_id, []):
             item.classes(add="book-row-focused")
-        if copies:
-            # Every copy is asked; one inside a closed Queue group is hidden and does not scroll.
-            ids = ",".join(str(item.id) for item in copies)
-            ui.run_javascript(
-                f'[{ids}].forEach(i => getElement(i).$el.scrollIntoView({{block:"nearest"}}))'
-            )
+
+    def _set_focus(book_id: str) -> None:
+        """Move to a book row: tint it, give it the browser's focus, scroll it into view, and open the
+        book in Details."""
+        _ensure_rendered(book_id)
+        _mark_focus(book_id)
+        ui.run_javascript(f"window.colophonFocusRow?.({json.dumps(book_id)})")
         # Not `_open_book`: in a narrow window that would swap the list for Details on every j or k.
         # A click and Enter do that.
         _render_pane(detail_pane.open(book_id))
@@ -2228,13 +2249,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         book_id = focus["id"]
         if not book_id:
             return
-        if book_id in selected_ids:
-            selected_ids.discard(book_id)
-        else:
-            selected_ids.add(book_id)
-        repaint(list=True, nav=True, status=True)
-        _update_count()
-        _after_select()   # the pane follows the selection, exactly as the row checkbox does
+        _toggle_book(book_id, book_id not in selected_ids)
 
     def _on_key(e) -> None:
         # NiceGUI's `ignore` list keeps these keys from firing while a text
@@ -3292,6 +3307,11 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         " if (e.ctrlKey || e.metaKey || e.key === 'Tab' || e.key === 'Escape') return;"
         " var el=document.activeElement; var role=el && el.getAttribute && el.getAttribute('role');"
         " if (role && owns.indexOf(role) >= 0) e.stopPropagation();"
+        # These own only the keys that press them, so j and k still work from a Queue heading. A book's
+        # title is left out: its keys are the list shortcuts.
+        " else if ((e.key === 'Enter' || e.key === ' ') && el && el.matches("
+        "'a, [role=button], [role=link], .q-item--clickable') && !el.matches('[data-book-title]'))"
+        " e.stopPropagation();"
         "});});"
         "window.__colophon_dirty = false;"
         "window.addEventListener('beforeunload', function(e){"
@@ -3410,7 +3430,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             ui.element("div").props("id=colophon-books tabindex=-1")
             list_scroll = ui.scroll_area(on_scroll=_on_list_scroll).classes("col")
             with list_scroll:
-                list_container = ui.column().classes("w-full gap-0")
+                list_container = ui.column().classes("w-full gap-0").props("data-book-list")
         ui.element("div").classes("colophon-resizer").tooltip("Drag to resize")
         with ui.card().classes("col column colophon-pane-detail"):
             heading("Details", 2).classes("text-subtitle1")

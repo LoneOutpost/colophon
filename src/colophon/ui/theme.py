@@ -161,6 +161,11 @@ body.body--dark { color: #ece4d8; }
   background: var(--colophon-sel);
   box-shadow: inset 0 0 0 1px var(--colophon-ring);
 }
+/* The focus outline goes around the row, where it is easier to see than around a short title. */
+.book-row:has(.colophon-book-title:focus-visible) {
+  outline: 2px solid var(--colophon-accent); outline-offset: -2px;
+}
+.book-row .colophon-book-title:focus { outline: none; }
 /* Zebra rows: a faint neutral stripe on even children so a wide row's leading control
    reads straight across to its name. Hover (terracotta) still shows on top. */
 .colophon-zebra > *:nth-child(even) { background: var(--colophon-zebra); }
@@ -178,6 +183,14 @@ body.body--dark { color: #ece4d8; }
 /* The checkbox and cover sections take Quasar's avatar minimum (56px) plus 16px padding each, sized
    for a 40px avatar neither of them is. Sizing them to their content hands that width to the title. */
 .book-row .q-item__section--avatar { min-width: 0; padding-right: 8px; }
+/* A note is a sentence, and the end of it can be what decides ("read by Frank Muller"). */
+.book-row .book-row-note { white-space: normal; overflow-wrap: anywhere; }
+/* Buttons that answer the row's question go under its text, inside the row. */
+.book-row-wrap { flex-wrap: wrap; }
+.book-row-wrap > .q-item__section--main { flex-basis: 60%; }
+.book-row-actions { flex: 1 0 100%; gap: 4px; padding-top: 4px; padding-left: 95px; }
+.book-row-actions .q-btn { padding: 2px 8px; }
+@media (max-width: 599px) { .book-row-actions { padding-left: 0; } }
 /* A queue group header: one cause, not one book. Same rhythm as a book row, no card chrome; its
    opened rows sit flush like any other list rows. */
 .colophon-queue-group .q-expansion-item__container > .q-item { min-height: 40px; padding: 4px 8px;
@@ -191,10 +204,6 @@ body.body--dark { color: #ece4d8; }
 .colophon-queue-group .queue-group-actions { padding: 0 8px 8px 36px; gap: 4px; }
 .colophon-queue-group .queue-group-actions .q-btn { padding: 2px 8px; }
 .colophon-queue-group > .q-list { padding-left: 28px; }
-/* A book row's own buttons line up under its title, and the divider comes after them. */
-.book-row-actions { padding: 0 8px 8px 104px; gap: 4px; }
-.book-row-actions .q-btn { padding: 2px 8px; }
-.q-list--separator > .book-row-actions + .q-item { border-top: 1px solid var(--colophon-line); }
 /* The genre chip on line 3 gives way (ellipsis) before the duration and quality beside it do, but
    never to an empty box; the "+N" count keeps its width. */
 .book-row .colophon-tag-chip { min-width: 3.5rem; flex-shrink: 1; overflow: hidden; }

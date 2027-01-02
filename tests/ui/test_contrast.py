@@ -99,3 +99,12 @@ def test_every_book_state_badge_uses_a_checked_tone():
 
     assert set(_STATE_BADGE) == set(BookState)
     assert {tone for _label, tone in _STATE_BADGE.values()} <= set(BADGE_TEXT_LIGHT)
+
+
+def test_status_bar_counts_pass_white_text():
+    from colophon.ui.workspace import _STATUS_BADGES
+
+    grey = {"grey-6": "#9e9e9e", "grey-7": "#757575", "grey-8": "#616161"}  # Quasar's palette
+    for _state, label, colour in _STATUS_BADGES:
+        if colour in grey:
+            assert _ratio(WHITE, grey[colour]) >= 4.5, f"{label} fails white-text AA"
