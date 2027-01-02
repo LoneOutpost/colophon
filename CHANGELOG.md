@@ -61,6 +61,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Screen readers announce which dialog has opened, which folder or group a header
+  expands, and what each field in the chapter editor is for. Buttons on a folder in
+  the graph's Tree view are no longer inside another button.
+- Top entries on the Stats page, the graph's legend and covers found by a search can
+  be used from the keyboard, and keyboard focus has a clear outline.
+- Screen readers skip cover pictures, which were announced without a name.
+- Orange and red text is readable in dark mode, and the page links fit a window 320
+  pixels wide.
 - Saving a book in Details updates the counts in the bottom bar.
 - A book leaves the Queue once its title or author is set to what a warning suggested,
   typed or with the button. A second warning about the same value used to keep it there.

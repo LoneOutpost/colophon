@@ -297,7 +297,8 @@ def _render_cover(
     cover (kept book-shaped). `thumb` serves the small cover (list/navigator rows)."""
     src = _cover_src(book, thumb=thumb)
     if src:
-        ui.image(src).classes("rounded").style(f"width:{width}px;height:auto")
+        # Hidden from screen readers: the title beside it says which book this is.
+        ui.image(src).props("aria-hidden=true").classes("rounded").style(f"width:{width}px;height:auto")
     else:
         with ui.element("div").classes("flex items-center justify-center rounded").style(
             f"width:{width}px;height:{height}px;background:rgba(120,120,128,.15)"
@@ -433,7 +434,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         is_dirty = editor_state["is_dirty"]
         if is_dirty is None or not is_dirty() or editor_state["book_id"] == target_book_id:
             return False
-        with modal() as d, ui.card().classes("w-96"):
+        with modal("Unsaved changes") as d, ui.card().classes("w-96"):
             ui.label("Unsaved changes").classes("text-subtitle1")
             ui.label("This book has unsaved edits.").classes("text-caption colophon-muted")
             with ui.row().classes("w-full justify-end q-gutter-sm q-mt-sm"):
@@ -827,7 +828,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     if (b.asin or "").strip():
                         await _fetch_chapters(b)
                         return
-                    with modal() as dlg, ui.card().classes("w-80"):
+                    with modal("Fetch chapters from Audible") as dlg, ui.card().classes("w-80"):
                         ui.label("Fetch chapters from Audible").classes("text-subtitle1")
                         asin_in = ui.input("ASIN").props("dense").classes("w-full")
                         with ui.row().classes("w-full justify-end q-gutter-sm q-mt-sm"):
@@ -2166,6 +2167,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         with ui.element("div").classes("w-full colophon-queue-group").props("role=listitem") as box:
             box.props["data-row"] = repr(key)
             exp = ui.expansion(value=is_open).classes("w-full")
+            exp.props["toggle-aria-label"] = group.label
             with exp.add_slot("header"):
                 ui.icon(icon, color=color, size="1.25rem")
                 ui.label(group.label).classes("col queue-group-label")
@@ -2276,7 +2278,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         initial_pattern = controller.ctx.config.filename_template or "$Author - $Title"
         chosen: dict[str, bool] = {}
 
-        with modal() as dialog, ui.card().classes("w-full").style("max-width: 720px"):
+        with modal("Parse from filename") as dialog, ui.card().classes("w-full").style("max-width: 720px"):
             ui.label("Parse from filename").classes("text-h6")
             ui.label(f"Applies to {len(books)} selected book(s).").classes(
                 "text-caption colophon-muted"
@@ -2336,7 +2338,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 apply_btn.set_enabled(bool(present))
                 matched = 0
                 with preview_box:
-                    with ui.scroll_area().classes("w-full").style("max-height: 32vh"):
+                    with ui.scroll_area().props("tabindex=0").classes("w-full").style("max-height: 32vh"):
                         with ui.list().props("dense").classes("w-full"):
                             for b in books:
                                 parsed = controller.preview_filename_parse(b, pat)
@@ -2408,7 +2410,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             return
         initial = controller.ctx.config.filename_template or "$Author - $Title"
 
-        with modal() as dialog, ui.card().classes("w-full").style("max-width: 720px"):
+        with modal("Re-identify from filename") as dialog, ui.card().classes("w-full").style("max-width: 720px"):
             ui.label("Re-identify from filename").classes("text-h6")
             ui.label(
                 f"Re-reads {len(books)} selected book(s) with the pattern below. Your manual edits "
@@ -2443,7 +2445,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 apply_btn.set_enabled(True)
                 matched = 0
                 with preview_box:
-                    with ui.scroll_area().classes("w-full").style("max-height: 32vh"):
+                    with ui.scroll_area().props("tabindex=0").classes("w-full").style("max-height: 32vh"):
                         with ui.list().props("dense").classes("w-full"):
                             for b in books:
                                 parsed = controller.preview_filename_parse(b, pat)
@@ -2553,7 +2555,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             _after_alias(None)
 
         def _rename() -> None:
-            with modal() as dlg, ui.card().classes("w-80"):
+            with modal("Rename entity") as dlg, ui.card().classes("w-80"):
                 ui.label("Rename entity").classes("text-subtitle1")
                 name_in = ui.input("Name", value=name).props("dense").classes("w-full")
                 with ui.row().classes("w-full justify-end q-gutter-sm q-mt-sm"):
@@ -2565,7 +2567,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             dlg.open()
 
         def _merge() -> None:
-            with modal() as dlg, ui.card().classes("w-80"):
+            with modal("Merge into") as dlg, ui.card().classes("w-80"):
                 ui.label("Merge into").classes("text-subtitle1")
                 ui.label(f"Merge '{name}' into another entity.").classes(
                     "text-caption colophon-muted"
@@ -2925,7 +2927,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     ui.button(icon="add").props("flat dense round"), "Add a field-scoped filter"
                 ) as add_btn:
                     add_btn.classes("colophon-muted").tooltip("Add a field-scoped filter")
-                    with ui.menu() as add_menu:
+                    # A small form, not choices, so it is announced as a dialog and not as a menu.
+                    with name_control(ui.menu(), "Add filter").props("role=dialog") as add_menu:
                         with ui.column().classes("q-pa-sm gap-2").style("min-width: 260px"):
                             ui.label("Add filter").classes("text-caption colophon-muted")
                             field_sel = ui.select(

@@ -150,3 +150,17 @@ def test_status_bar_counts_pass_white_text():
     for _state, label, colour in _STATUS_BADGES:
         if colour in grey:
             assert _ratio(WHITE, grey[colour]) >= 4.5, f"{label} fails white-text AA"
+
+
+def test_plain_state_colours_used_as_text_become_the_checked_tones():
+    for tone in ("positive", "warning", "negative", "info"):
+        assert f".text-{tone} {{ color: var(--colophon-tone-{tone}) !important; }}" in _CSS
+
+
+def test_keyboard_focus_is_outlined_in_a_colour_that_stands_out():
+    from colophon.ui.theme import PAGE_LIGHT
+
+    assert ":focus-visible" in _CSS and "outline: 2px solid var(--colophon-accent) !important" in _CSS
+    for accent, surfaces in ((ACCENT_LIGHT, (SURFACE_LIGHT, PAGE_LIGHT)),
+                             (ACCENT_DARK, (SURFACE_DARK, PAGE_DARK))):
+        assert all(_ratio(accent, surface) >= 3.0 for surface in surfaces)

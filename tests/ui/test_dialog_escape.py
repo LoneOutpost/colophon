@@ -79,7 +79,7 @@ def test_a_retry_holds_the_dialog_again():
 def test_an_outside_click_still_never_closes_a_dialog():
     client = Client(page("/x"))
     with client:
-        dialog = modal()
+        dialog = modal("Test")
     assert dialog._props["persistent"] is True
 
 

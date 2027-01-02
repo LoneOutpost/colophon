@@ -32,7 +32,7 @@ from colophon.core.triage import has_blocking_error, has_weak_identity, is_ready
 from colophon.services.editing import EMBEDDED_SOURCE_FIELDS
 from colophon.services.ingest import ScanOptions, ScanScope
 from colophon.ui.batch_log import BatchItem, BatchLog
-from colophon.ui.chrome import escape_presses, hold_open, name_control
+from colophon.ui.chrome import escape_presses, hold_open, name_control, pressable
 from colophon.ui.scope import scope_selector
 
 logger = logging.getLogger(__name__)
@@ -76,12 +76,12 @@ def notify_with_undo(
 _DEPTH_TO_SCOPE = {"new_changed": ScanScope.UPDATE, "rebuild": ScanScope.REFRESH}
 
 
-def modal() -> ui.dialog:
+def modal(name: str) -> ui.dialog:
     """A dialog that never loses work to a stray click or key. An outside click does not close it.
     Escape closes it only while nothing in it has changed and no job is running; the browser checks
     that (ui/assets/dialog_escape.js) and sends `colophon-dismiss`. Build every dialog through this
-    rather than calling `ui.dialog()` directly."""
-    dialog = ui.dialog().props("persistent")
+    rather than calling `ui.dialog()` directly. `name` is what a screen reader announces when it opens."""
+    dialog = name_control(ui.dialog().props("persistent"), name)
     dialog.on("colophon-dismiss", dialog.close, args=[])
     return dialog
 
@@ -208,7 +208,7 @@ def _cover_thumb(url: str | None) -> None:
     so every row keeps the same left gutter."""
     if url:
         # loading=lazy so a long list does not open one connection per row the moment it renders.
-        ui.image(url).props("loading=lazy").classes("rounded").style(
+        ui.image(url).props("loading=lazy aria-hidden=true").classes("rounded").style(
             "width: 36px; height: 54px; object-fit: cover"
         )
     else:
@@ -310,7 +310,7 @@ def remap_dialog(
 ) -> None:
     """Move one field's value into another field, or swap the two (fixes mis-tagging). An embedded
     tag can be a move-only source (copy what the file carries into a field)."""
-    with modal() as dialog, ui.card().classes("w-80"):
+    with modal("Remap a field") as dialog, ui.card().classes("w-80"):
         ui.label("Remap a field").classes("text-subtitle1")
         desc = ui.label(_MOVE_HINT).classes("text-caption colophon-muted")
         mode = ui.toggle({"move": "Move", "swap": "Swap"}, value="move").props("dense no-caps")
@@ -363,7 +363,7 @@ def bulk_remap_dialog(
     """Move one field's value into another, or swap the two, across all selected books. An embedded
     tag can be a move-only source (copy each book's own file tag into a field)."""
     n = len(books)
-    with modal() as dialog, ui.card().classes("w-80"):
+    with modal("Remap a field") as dialog, ui.card().classes("w-80"):
         ui.label("Remap a field").classes("text-subtitle1")
         desc = ui.label(
             f"Move a field's value into another across {n} selected book(s)."
@@ -437,7 +437,7 @@ def move_rename_dialog(
     """Move a source file to another directory and/or rename it. The destination folder is
     prefilled with the file's current folder and created if missing. A destination outside every
     scan path is flagged before confirm, because the file would then leave the tracked library."""
-    with modal() as dialog, ui.card().classes("w-[32rem]"):
+    with modal("Move / rename file") as dialog, ui.card().classes("w-[32rem]"):
         ui.label("Move / rename file").classes("text-subtitle1")
         dir_input = ui.input("Destination folder", value=str(sf_path.parent)).classes("w-full")
         name_input = ui.input("Filename", value=sf_path.name).classes("w-full")
@@ -485,7 +485,7 @@ def cover_dialog(
     show_detail: Callable[[str], None],
 ) -> None:
     """Set the book's cover from a URL, an upload, or a source search result."""
-    with modal() as dialog, ui.card().classes("w-[28rem]"):
+    with modal("Change cover") as dialog, ui.card().classes("w-[28rem]"):
         ui.label("Change cover").classes("text-subtitle1")
 
         url_in = ui.input("Image URL").props("dense clearable").classes("w-full")
@@ -513,9 +513,18 @@ def cover_dialog(
             ui.notify("Cover uploaded")
             show_detail(book.id)
 
-        ui.upload(on_upload=_on_upload, auto_upload=True).props(
+        with ui.upload(on_upload=_on_upload, auto_upload=True).props(
             'accept="image/*" flat'
-        ).classes("w-full")
+        ).classes("w-full") as upload:
+            # Quasar's own header puts the file input inside an unnamed button. The input has to
+            # exist for `pickFiles`, so it stays, hidden, beside a button that has a label.
+            upload.add_slot("header", """
+                <div class="row items-center q-pa-xs">
+                    <q-btn flat dense no-caps icon="upload" label="Upload an image"
+                           :disable="!props.canAddFiles" @click="props.pickFiles" />
+                    <div style="display: none"><q-uploader-add-trigger /></div>
+                </div>
+            """)
         ui.separator()
 
         grid = ui.row().classes("w-full q-gutter-xs q-mt-sm")
@@ -531,17 +540,18 @@ def cover_dialog(
                     ui.label("No covers found").classes("colophon-muted")
                 return
             with grid:
-                for url in cands[:12]:
-                    ui.image(url).classes("cursor-pointer rounded").style(
-                        "width:80px;height:120px;object-fit:contain"
-                    ).on(
-                        "click",
+                for n, url in enumerate(cands[:12], start=1):
+                    pressable(
+                        ui.image(url).classes("rounded").style(
+                            "width:80px;height:120px;object-fit:contain"
+                        ),
                         lambda u=url: (
                             controller.set_cover_url(book, u),
                             dialog.close(),
                             ui.notify("Cover set"),
                             show_detail(book.id),
                         ),
+                        name=f"Use cover {n}",
                     )
 
         ui.button("Search Audible and others", icon="search", on_click=_search).props(
@@ -570,7 +580,7 @@ def chapter_edit_dialog(
             ui.notify(f"Bad time: {row['time'].value!r} (use H:MM:SS)", type="negative")
             return None
 
-    with modal() as dialog, ui.card().classes("w-full").style("max-width: 640px"):
+    with modal("Edit chapters") as dialog, ui.card().classes("w-full").style("max-width: 640px"):
         ui.label(f"Edit chapters ({len(chapters)})").classes("text-subtitle1")
         ui.label(
             "Titles and start times are written into the M4B when you encode."
@@ -601,10 +611,14 @@ def chapter_edit_dialog(
             for n, ch in enumerate(chapters, start=1):
                 with ui.item(), ui.row().classes("items-center w-full no-wrap q-gutter-sm"):
                     ui.label(str(n)).classes("colophon-muted").style("min-width: 1.5rem")
-                    title_in = ui.input(value=ch.title).props("dense").classes("col")
-                    time_in = ui.input(value=format_timecode(ch.start_ms)).props(
-                        "dense"
-                    ).classes("w-28")
+                    title_in = name_control(
+                        ui.input(value=ch.title).props("dense").classes("col"),
+                        f"Title of chapter {n}",
+                    )
+                    time_in = name_control(
+                        ui.input(value=format_timecode(ch.start_ms)).props("dense").classes("w-28"),
+                        f"Start time of chapter {n}",
+                    )
                     rows.append({"title": title_in, "time": time_in})
 
         def _save() -> None:
@@ -653,7 +667,7 @@ def compare_dialog(
     }
     matches: list = []
 
-    with modal() as dialog, ui.card().classes("w-96"):
+    with modal(f"Find matches for {book.title or '(untitled)'}") as dialog, ui.card().classes("w-96"):
         ui.label(f"Find matches for {book.title or '(untitled)'}").classes("text-subtitle1")
         body = ui.column().classes("w-full")
 
@@ -805,7 +819,7 @@ async def tag_dialog(
     """Preview and write metadata tags to the book's files."""
     await save_pending()  # "Write" encompasses Save: persist editor edits first
     plan = controller.tag_plan(book)
-    with modal() as dialog, ui.card().classes("w-96"):
+    with modal("Write tags") as dialog, ui.card().classes("w-96"):
         ui.label(f"Write tags to {len(plan.files)} file(s)").classes("text-subtitle1")
         for warning in plan.warnings:
             with ui.row().classes("items-center no-wrap"):
@@ -813,7 +827,7 @@ async def tag_dialog(
                 ui.label(warning).classes("text-caption text-warning")
         if plan.embed_cover:
             ui.label("Cover art will be embedded.").classes("text-caption colophon-muted")
-        with ui.scroll_area().classes("w-full").style("max-height: 40vh"):
+        with ui.scroll_area().props("tabindex=0").classes("w-full").style("max-height: 40vh"):
             with ui.list().props("dense").classes("w-full"):
                 for fp in plan.files:
                     with ui.item():
@@ -869,12 +883,12 @@ async def bulk_tag_dialog(
     # the event loop until the browser gives up on the page.
     plans = await asyncio.to_thread(lambda: [(b, controller.tag_plan(b)) for b in books])
     total_files = sum(len(p.files) for _, p in plans)
-    with modal() as dialog, ui.card().classes("w-96"):
+    with modal(f"Write tags to {len(books)} books") as dialog, ui.card().classes("w-96"):
         ui.label(f"Write tags to {len(books)} books ({total_files} files)").classes(
             "text-subtitle1"
         )
         statuses: dict[str, ui.item_label] = {}
-        with ui.scroll_area().classes("w-full").style("max-height: 40vh"):
+        with ui.scroll_area().props("tabindex=0").classes("w-full").style("max-height: 40vh"):
             with ui.list().props("dense").classes("w-full"):
                 for b, plan in plans:
                     with ui.item():
@@ -948,7 +962,7 @@ async def quick_match_dialog(
 ) -> None:
     """Bulk-identify selected books against sources and apply chosen matches."""
     sources = controller.available_sources()  # [(name, label), ...]
-    with modal() as dialog, ui.card().classes("w-[32rem]"):
+    with modal("Quick Match") as dialog, ui.card().classes("w-[32rem]"):
         title = ui.label(f"Quick Match {len(books)} books").classes("text-subtitle1")
         body = ui.column().classes("w-full")
         proposals: list = []
@@ -1029,14 +1043,16 @@ async def quick_match_dialog(
                     name_control(box, f"Apply the match for {cur}")
                     checks[p.book.id] = box
                     exp = ui.expansion().classes("w-full")
+                    source = controller.source_label(p.best.provider)
+                    exp.props["toggle-aria-label"] = (
+                        f"{cur} → {p.best.title or '?'} {source} {p.confidence:.0f}"
+                    )
                     with exp.add_slot("header"):
                         with ui.row().classes("w-full items-center no-wrap q-gutter-sm"):
                             _cover_thumb(p.best.cover_url)
                             with ui.column().classes("gap-0"):
                                 ui.label(f"{cur} → {p.best.title or '?'}")
-                                ui.label(
-                                    controller.source_label(p.best.provider)
-                                ).classes("text-caption colophon-muted")
+                                ui.label(source).classes("text-caption colophon-muted")
                             ui.space()
                             ui.badge(f"{p.confidence:.0f}").props(
                                 f"color={_confidence_color(p.confidence)}"
@@ -1142,7 +1158,7 @@ async def scan_dialog(
     """Scan the filesystem with per-run pattern overrides, scope, and phase controls,
     review the resulting changes, then apply them (merge new books/files, fill empties)."""
     cfg = controller.ctx.config
-    with modal() as dialog, ui.card().classes("w-[28rem]"):
+    with modal("Refresh library") as dialog, ui.card().classes("w-[28rem]"):
         body = ui.column().classes("w-full")
 
         def show_options() -> None:
@@ -1396,7 +1412,7 @@ async def scan_dialog(
                 ).classes("text-caption colophon-muted")
                 if changes:
                     ui.label("Changes to existing books").classes("text-caption q-mt-sm")
-                    with ui.scroll_area().classes("w-full").style("max-height: 40vh"):
+                    with ui.scroll_area().props("tabindex=0").classes("w-full").style("max-height: 40vh"):
                         for ch in changes[:SCAN_DIFF_ROW_CAP]:
                             ui.label(
                                 f"{ch.title} · {ch.field}: "
@@ -1436,7 +1452,7 @@ async def match_dialog(
     """Match books against the metadata sources. First choose the scope (Selected / Ready / All)
     — warning when the set carries weakly-identified books whose match query is only a guess —
     then preview per-book matches and apply (fill empties, route review) or retry the misses."""
-    with modal() as dialog, ui.card().classes("w-[28rem]"):
+    with modal("Match against sources") as dialog, ui.card().classes("w-[28rem]"):
         body = ui.column().classes("w-full")
 
         def show_scope() -> None:
@@ -1574,7 +1590,7 @@ def remove_from_library_dialog(
     selection). `on_done` runs after a successful removal so the caller can
     repaint and clear any selection. There is no undo; re-scanning is the recovery
     path, and the copy says so."""
-    with modal() as dialog, ui.card().classes("w-[28rem]"):
+    with modal(f"Remove {label} from the library") as dialog, ui.card().classes("w-[28rem]"):
         ui.label(f"Remove {label} from the library?").classes("text-subtitle1")
         ui.label(
             "The audio files stay on disk. Colophon's record, your edits, and the "
@@ -1614,7 +1630,7 @@ def delete_summary(paths: list[Path], *, book_removed: bool) -> str:
 def confirm_delete_dialog(paths: list[Path], *, book_removed: bool, on_confirm: Callable[[], object]) -> None:
     """A persistent confirm for an irreversible delete. Names exactly what will go; the confirm
     button runs `on_confirm` (sync or async — it's awaited if it returns a coroutine) then closes."""
-    dialog = modal()
+    dialog = modal("Delete permanently")
     with dialog, ui.card().classes("q-pa-md").style("min-width: 22rem"):
         ui.label("Delete permanently?").classes("text-subtitle1")
         ui.label(delete_summary(paths, book_removed=book_removed)).classes("colophon-muted text-caption")
@@ -1643,7 +1659,7 @@ def confirm_delete_from_disk_dialog(
     """Strong-confirm for deleting one book's audio files from disk. States the file count and
     whether the folder will be removed (nothing else remains) or kept (other books remain), so a
     shared folder can't be nuked by surprise. Runs `on_confirm` (sync or async), then closes."""
-    dialog = modal()
+    dialog = modal(f"Delete {book_title} from disk")
     with dialog, ui.card().classes("q-pa-md").style("min-width: 24rem"):
         ui.label(f"Delete '{book_title}' from disk?").classes("text-subtitle1")
         ui.label(
@@ -1680,7 +1696,7 @@ async def persist_dialog(
     when Encode is chosen (it can be slow per book). Runs the chosen operations in the background."""
     from colophon.controller import CancelToken, EncodeJobOptions
 
-    with modal() as dialog, ui.card().classes("w-[30rem]"):
+    with modal("Persist changes") as dialog, ui.card().classes("w-[30rem]"):
         cfg = controller.ctx.config
         _PREVIEW_CAP = 50
         body = ui.column().classes("w-full")
