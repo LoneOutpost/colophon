@@ -498,7 +498,7 @@ def cover_dialog(
             upload.add_slot("header", """
                 <div class="row items-center q-pa-xs">
                     <q-btn flat dense no-caps icon="upload" label="Upload an image"
-                           @click="props.pickFiles" />
+                           :disable="!props.canAddFiles" @click="props.pickFiles" />
                     <div style="display: none"><q-uploader-add-trigger /></div>
                 </div>
             """)

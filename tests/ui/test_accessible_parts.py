@@ -96,6 +96,7 @@ def test_opening_a_folder_shows_its_subfolders_and_closing_hides_them(client):
     header.set_value(True)
     [child] = [e for e in _of(client, "Label") if e.text == "Child"]
     assert all(a.visible for a in child.ancestors())
+    assert any("q-pl-md" in a.classes for a in child.ancestors()), "sub-folders are not indented"
     header.set_value(False)
     assert not all(a.visible for a in child.ancestors())
 

@@ -197,7 +197,8 @@ def _render_folder(row: FolderRow, *, on_classify, on_combine, on_attention) -> 
         with exp.add_slot("header"), ui.element("div").classes("col"):
             _folder_facts(row)
         _folder_actions(row, **actions)
-    child_box = ui.column().classes("w-full")
+    # Set in by one step per level.
+    child_box = ui.column().classes("w-full q-pl-md")
     child_box.set_visibility(False)
     rendered = {"done": False}
 
