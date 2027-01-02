@@ -5,20 +5,24 @@
 //   data-book-list   the list's container
 //   data-row         a book row or a Queue group, with a key that survives a rebuild
 //   data-book-title  the link in a book row that opens the book
+//   data-opens-book  the part of a book row that opens the book when clicked
 (function () {
   if (window.colophonFocusRow) return;
   const ROWS = '[data-book-list] [data-row]';
+  const STEPS = ['j', 'k', 'ArrowUp', 'ArrowDown'];
+  // NiceGUI sends the server no list shortcuts while one of these has focus.
+  const TAKES_KEYS = 'input, select, button, textarea';
   const shown = (el) => el.getClientRects().length > 0;
   const rows = () => [...document.querySelectorAll(ROWS)].filter(shown);
   const controls = (row) => [...row.querySelectorAll('[tabindex="0"], button')].filter(shown);
   // Where focus last was in the list: {el, key, control, index}.
   let last = null;
+  // What had focus when the user asked for a row, and the row they clicked if they clicked one. The
+  // server's answer takes a moment, and by then they may be typing somewhere else.
+  let asked = { from: null, row: null };
 
   function focus(el) {
-    if (!el) return;
-    window.colophonMovingFocus = true;
     el.focus({ preventScroll: true });
-    window.colophonMovingFocus = false;
     (el.closest('.book-row') || el).scrollIntoView({ block: 'nearest' });
   }
 
@@ -40,6 +44,15 @@
     if (!e.target.closest('[data-book-list], .q-dialog')) last = null;
   }, true);
 
+  document.addEventListener('click', (e) => {
+    const row = e.target.closest('[data-opens-book]') && e.target.closest(ROWS);
+    if (row) asked = { from: document.activeElement, row };
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (!STEPS.includes(e.key) || e.target.matches(TAKES_KEYS)) return;
+    asked = { from: document.activeElement, row: null };
+  }, true);
+
   // The browser would also scroll the list for these; the server moves or selects instead.
   document.addEventListener('keydown', (e) => {
     if (e.target.matches('[data-book-title]') && ['ArrowUp', 'ArrowDown', ' '].includes(e.key)) {
@@ -47,12 +60,22 @@
     }
   });
 
+  // The server moved to this book. It is not told about the focus this causes (see _build_row).
   window.colophonFocusRow = (key) => {
-    const row = rows().find((r) => r.dataset.row === key);
-    if (row) focus(row.querySelector('[data-book-title]'));
+    const active = document.activeElement;
+    if (document.querySelector('.q-dialog') || (active !== document.body && active !== asked.from)) return;
+    const clicked = asked.row && asked.row.isConnected && asked.row.dataset.row === key;
+    const row = clicked ? asked.row : rows().find((r) => r.dataset.row === key);
+    const title = row && row.querySelector('[data-book-title]');
+    if (!title) return;
+    window.colophonMovingFocus = true;
+    focus(title);
+    window.colophonMovingFocus = false;
+    asked.from = title;
   };
 
-  // Call after a rebuild. Focus returns to the same control, or to the row now in its place.
+  // Call after a rebuild. Focus returns to the same control, or to the row now in its place,
+  // which the server hears of, because the list shortcuts act on the book it knows about.
   window.colophonRestoreFocus = () => {
     const lost = last;
     if (!lost) return;

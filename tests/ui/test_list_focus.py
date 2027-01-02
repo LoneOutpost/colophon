@@ -1,10 +1,16 @@
 """Keyboard focus in the Books list. The browser half is ui/assets/list_focus.js."""
 
+import json
+import shutil
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from nicegui import Client
 from nicegui.events import GenericEventArguments, handle_event
 
+import colophon.ui
 from colophon.adapters.config import Config
 from colophon.app_context import AppContext
 from colophon.controller import AppController
@@ -111,3 +117,25 @@ async def test_a_rebuilt_list_puts_focus_back(loop_registered, tmp_path, monkeyp
     await workspace.settle()
     assert any("colophonRestoreFocus" in code for code in ran)
     ctx.close()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="runs the page script in Node")
+@pytest.mark.parametrize("scenario,focus,told", [
+    ("j moves focus quietly", "b title", []),            # the server chose these rows itself
+    ("two quick presses", "b title", []),
+    # The browser chose this row, so the server has to hear of it: Space and Enter act on its answer.
+    ("the row is gone after a rebuild", "b title", ["b title"]),
+    ("the row is still there after a rebuild", "b button", []),
+    ("the user moved to the filter before the reply", "filter", []),
+    ("the user typed in the filter before the reply", "filter", []),
+    ("the user ticked a checkbox before the reply", "c button", []),
+    ("the user tabbed on before the reply", "a button", []),
+    ("a dialog is open", "dialog", []),
+    ("the second copy is clicked", "second title", []),
+])
+def test_the_page_script_moves_focus(scenario, focus, told):
+    script = Path(colophon.ui.__file__).parent / "assets" / "list_focus.js"
+    result = subprocess.run(["node", str(Path(__file__).with_name("list_focus_page.js")), str(script), scenario],
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"focus": focus, "told": told}

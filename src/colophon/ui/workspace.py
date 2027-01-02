@@ -1790,7 +1790,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 ).props("dense"), f"Select {book.title or 'untitled book'}"))
             with ui.item_section().props("avatar"):
                 _render_cover(book, width=36, height=54, thumb=True)
-            with ui.item_section().classes("cursor-pointer").on(
+            with ui.item_section().classes("cursor-pointer").props("data-opens-book").on(
                 "click", lambda bid=book.id: (_set_focus(bid), _show_pane("details"))
             ):
                 # Line 1 is the title and only the judgements about it (confidence, state,
