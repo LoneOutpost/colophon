@@ -22,6 +22,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Queue lists books that appear more than once. It separates copies (identical
   files, the same length, different lengths or different narrators) from one book
   that was split into parts, which can be combined from there.
+- A "Check edition" list shows books whose length is more than 5% off the edition their
+  Audible ID names, which can mean the ID belongs to another recording. Each can be given
+  another edition or kept. Lengths are looked up on Audnexus when you ask for them.
 - A title that starts with a ripper's file code is flagged when the folder has the
   clean title.
 
@@ -61,6 +64,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   page.
 - Correcting a matched title or author by hand no longer lowers the identity
   score.
+- An encoded book must match the length of its source files to within 2 seconds plus
+  a tenth of a second per file before the originals can be deleted. The limit was 5%,
+  about two hours of a 41-hour book. A book with a file whose length can't be read is
+  not encoded.
 - Match scoring no longer treats a different volume of a series as agreement, so
   "Book 1" is not matched to "Book 2" when a preferred source only has the latter.
 - Match scoring recognizes the same book written differently: "Stand, The",

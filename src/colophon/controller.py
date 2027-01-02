@@ -32,6 +32,14 @@ from colophon.core.duplicate_check import (
     DuplicateDestination,
     duplicate_targets,
 )
+from colophon.core.duplicates import find_repeats
+from colophon.core.editions import (
+    ListedEdition,
+    check_editions,
+    edition_key,
+    edition_note,
+    ids_to_look_up,
+)
 from colophon.core.entity_alias import canonical_book
 from colophon.core.entity_graph import entity_graph_from_records
 from colophon.core.field_repair import repair_fields
@@ -480,6 +488,17 @@ def _book_derivation_unchanged(stored: BookUnit, rederived: BookUnit) -> bool:
 
 # A conflict finding's `field` (a BookUnit attribute) to the editor's field key it is saved under.
 _SUGGESTION_FIELDS = {"title": "title", "authors": "author"}
+
+
+# Audible IDs looked up at the same time.
+_EDITION_BATCH = 4
+
+
+class EditionLookup(_Base):
+    """How a lookup of listed editions went, in IDs."""
+
+    looked_up: int = 0
+    unavailable: int = 0
 
 
 class AppController:
@@ -2355,6 +2374,62 @@ class AppController:
         """Books whose files differ in audio quality, by title. Memoized."""
         return self._queue_memo(("quality",), books, check_quality)
 
+    def books_to_check_edition(self, books: list[BookUnit] | None = None) -> list[BookUnit]:
+        """Books whose length disagrees with the edition their Audible ID names, furthest off first.
+        Memoized."""
+        def _build(pool: list[BookUnit]) -> list[BookUnit]:
+            # Against the whole library: the other part of a split book may be outside `pool`.
+            partial = {b.id for r in find_repeats(self.ctx.books.list_all()) if r.kind == "parts"
+                       for b in r.books}
+            return check_editions(pool, self.ctx.editions.all(), partial)
+        return self._queue_memo(("edition", self.ctx.editions.generation), books, _build)
+
+    def edition_notes(self, books: list[BookUnit]) -> dict[str, str]:
+        """The two lengths and the listed narrator, per book id, for the Check edition list."""
+        listed = self.ctx.editions.all()
+        return {b.id: edition_note(b, listed[b.asin]) for b in books if b.asin in listed}
+
+    def keep_edition(self, book: BookUnit) -> None:
+        """Confirm the book's Audible ID. Another ID on this book is asked about again."""
+        self.acknowledge_finding(book, edition_key(book))
+
+    def _edition_source(self) -> MetadataSource | None:
+        return next((s for s in self.ctx.sources if s.name == "audnexus"), None)
+
+    def editions_to_look_up(self, books: list[BookUnit] | None = None) -> list[str]:
+        """Audible IDs whose listed length is not known yet. Empty when that source is turned off."""
+        if self._edition_source() is None:
+            return []
+        return self._queue_memo(("edition ids", self.ctx.editions.generation), books,
+                                lambda pool: ids_to_look_up(pool, self.ctx.editions.all()))
+
+    async def look_up_editions(
+        self, books: list[BookUnit] | None = None,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> EditionLookup:
+        """Ask Audible how long each unknown edition is and who reads it. Only the IDs are sent. IDs
+        that could not be asked stay unknown, so a later run retries them."""
+        source, ids = self._edition_source(), self.editions_to_look_up(books)
+        done = EditionLookup()
+        if source is None:
+            return done
+        breaker = SourceBreaker()
+        for start in range(0, len(ids), _EDITION_BATCH):
+            batch = ids[start:start + _EDITION_BATCH]
+            answers = await asyncio.gather(*(
+                gather_matches([source], SourceQuery(asin=asin), breaker=breaker) for asin in batch))
+            for asin, answer in zip(batch, answers, strict=True):
+                if answer.unavailable:
+                    done.unavailable += 1
+                    continue
+                found = next((r for r in answer.results if r.asin == asin), None)
+                self.ctx.editions.set(asin, ListedEdition(
+                    runtime_ms=found.runtime_ms, narrators=found.narrators) if found else ListedEdition())
+                done.looked_up += 1
+            if progress is not None:
+                progress(start + len(batch), len(ids))
+        return done
+
     def acknowledge_finding(self, book: BookUnit, key: str) -> None:
         """Dismiss ONE advisory finding so a re-scan won't resurface it.
 
@@ -3325,6 +3400,9 @@ class AppController:
         updates = {k: v for k, v in self.match_field_values(result).items() if k in fields}
         self._merge_genre_tag_updates(book, result, updates)
         self._normalize_match_updates(updates)
+        if "asin" in updates and result.asin and result.runtime_ms:
+            self.ctx.editions.set(result.asin, ListedEdition(
+                runtime_ms=result.runtime_ms, narrators=result.narrators))
         batch = apply_fields(self.ctx.books, self.ctx.history, book, updates, provenance=result.provider)
         # Re-score against the applied result so the book's confidence and state
         # reflect the match, consistent with Quick Match. This records the MATCH phase.
