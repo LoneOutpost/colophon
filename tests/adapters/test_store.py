@@ -30,7 +30,7 @@ def test_migrate_creates_tables_and_sets_version(tmp_path: Path):
     assert "rd_torrent_cache" not in tables   # Acquire removed: migration 011 drops the RD cache
     assert "rd_link_cache" not in tables
     version = conn.execute("SELECT version FROM schema_version").fetchone()["version"]
-    assert version == 13
+    assert version == 14
 
 
 def test_migrate_is_idempotent(tmp_path: Path):
@@ -38,7 +38,7 @@ def test_migrate_is_idempotent(tmp_path: Path):
     migrate(conn)
     migrate(conn)  # second run must not raise or double-apply
     version = conn.execute("SELECT version FROM schema_version").fetchone()["version"]
-    assert version == 13
+    assert version == 14
 
 
 def test_migration_007_heals_legacy_sidecar_provenance(tmp_path: Path):

@@ -11,6 +11,7 @@ from enum import StrEnum
 from typing import Literal, NamedTuple
 
 from colophon.core.models import Finding, FindingCode, FindingSeverity
+from colophon.core.people import people_disagree
 
 
 class FixAction(StrEnum):
@@ -228,12 +229,17 @@ _RETIRED_AUTHOR_NOT_IN_PATH = re.compile(r'^author ".*" not in the folder path$'
 
 def upgrade_legacy_conflict(finding: Finding) -> Finding | None:
     """Bring a METADATA_CONFLICT stored before findings carried structure up to date: the same
-    finding with its field, disputed value and folder value filled in, or None when it came from a
-    retired check and should be dropped. Anything else (already structured, another code, a title
+    finding with its field, disputed value and folder value filled in, or None when it should be
+    dropped: it came from a retired check, or it reports two authors that now count as the same.
+    Anything else (already structured, another code, a title
     residual that came from filenames rather than the folder) is returned unchanged."""
-    if finding.code != FindingCode.METADATA_CONFLICT or finding.field is not None:
+    if finding.code != FindingCode.METADATA_CONFLICT:
         return finding
     detail = finding.detail or ""
+    if (m := _AUTHOR_VS_FOLDER.match(detail)) and not people_disagree(m["tag"], m["folder"]):
+        return None
+    if finding.field is not None:
+        return finding
     if _RETIRED_AUTHOR_NOT_IN_PATH.match(detail):
         return None
     if m := _LEGACY_ALBUM.match(detail):

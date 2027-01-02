@@ -1,5 +1,20 @@
+import pytest
+
 from colophon.controller import AppController
-from colophon.core.models import BookUnit, Finding, FindingCode, FindingSeverity, SourceFile
+from colophon.core.guidance import album_conflict
+from colophon.core.identity_doubts import refresh_identity_doubts
+from colophon.core.models import (
+    BookState,
+    BookUnit,
+    EmbeddedTags,
+    Finding,
+    FindingCode,
+    FindingSeverity,
+    Phase,
+    PhaseState,
+    SourceFile,
+)
+from colophon.core.phases import mark
 
 # Reuse the existing test context helper pattern from tests/test_controller.py.
 from tests.test_controller import _ctx
@@ -165,6 +180,17 @@ def test_apply_finding_suggestion_writes_authors(tmp_path):
     ctx.close()
 
 
+@pytest.mark.parametrize("folder", ["Arthur Clarke & Stephen Baxter", "By Bernard Cornwell"])
+def test_an_applied_author_settles_however_the_folder_spells_it(tmp_path, folder):
+    ctx = _ctx(tmp_path)
+    ctrl = AppController(ctx)
+    book = _conflicted(ctx, tmp_path, field="authors", current="Zed Quill", suggested=folder,
+                       source="tag", detail=f"author: tag 'Zed Quill' vs folder '{folder}'")
+    updated = ctrl.apply_finding_suggestion(book, book.findings[0].key)
+    assert not any(f.field == "authors" for f in ctrl._active_findings(ctx.books.get(updated.id)))
+    ctx.close()
+
+
 def test_apply_finding_suggestion_refuses_a_finding_without_a_value(tmp_path):
     import pytest
 
@@ -200,6 +226,85 @@ def test_upgrading_legacy_findings_structures_them_and_carries_the_dismissal(tmp
     assert album.suggested == "Porterhouse Blue"
     assert stored.acknowledged_findings == [album.key]   # the dismissal followed the new wording
     assert ctrl.upgrade_legacy_findings() == 0           # idempotent
+
+
+def _suspect_and_conflicted(ctx, tmp_path):
+    """Dark Curse as the real library held it: one wrong title, questioned by two checks."""
+    from colophon.core.models import Provenance
+
+    folder = tmp_path / "ingest" / "Christine Feehan.-.Dark Curse"
+    folder.mkdir(parents=True)
+    (folder / "01.mp3").write_bytes(b"")
+    book = BookUnit.new(source_folder=folder)
+    book.source_files = [SourceFile(path=folder / "01.mp3", size=1, duration_seconds=1.0, ext="mp3",
+                                    tags=EmbeddedTags(album="Carpathian Series Book 19", artist="Christine Feehan"))]
+    book.title = "Carpathian Series Book 19"
+    book.authors = ["Christine Feehan"]
+    book.provenance = {"title": Provenance.TAG.value, "authors": Provenance.TAG.value}
+    refresh_identity_doubts(book)
+    for phase in (Phase.SEARCH, Phase.CATEGORIZE, Phase.IDENTIFY):
+        mark(book, phase, PhaseState.FRESH)
+    book.findings.append(album_conflict("Dark Curse", "Carpathian Series Book 19"))
+    ctx.books.upsert(book)
+    return book
+
+
+def _typed(ctrl, book):
+    ctrl.save_fields(book, {"title": "Dark Curse"})
+
+
+def _by_button(ctrl, book):
+    [doubt] = [f for f in book.findings if f.code is FindingCode.SUSPECT_TITLE]
+    ctrl.apply_finding_suggestion(book, doubt.key)
+
+
+@pytest.mark.parametrize("fix", [_typed, _by_button])
+def test_fixing_the_title_settles_every_warning_that_asked_for_it(tmp_path, fix):
+    ctx = _ctx(tmp_path)
+    ctrl = AppController(ctx)
+    book = _suspect_and_conflicted(ctx, tmp_path)
+    before = {f.key for f in ctrl._active_findings(book)}
+    assert {k.split(":")[0] for k in before} == {"suspect_title", "metadata_conflict"}
+
+    fix(ctrl, book)
+    assert ctrl._active_findings(ctx.books.get(book.id)) == []
+
+    # Undo puts the wrong title back, so its warnings have to come back too.
+    assert ctrl.undo_last() is True
+    restored = ctx.books.get(book.id)
+    assert restored.title == "Carpathian Series Book 19"
+    assert restored.provenance["title"] == "tag"
+    assert before <= {f.key for f in ctrl._active_findings(restored)}
+    assert restored.state is BookState.NEEDS_REVIEW
+    ctx.close()
+
+
+def test_typing_some_other_title_leaves_the_conflict_open(tmp_path):
+    ctx = _ctx(tmp_path)
+    ctrl = AppController(ctx)
+    book = _suspect_and_conflicted(ctx, tmp_path)
+    ctrl.save_fields(book, {"title": "Something Else"})
+    assert any(f.source == "album tag" for f in ctrl._active_findings(ctx.books.get(book.id)))
+    ctx.close()
+
+
+def test_a_stored_author_conflict_that_was_only_a_narrator_credit_is_dropped(tmp_path):
+    ctx = _ctx(tmp_path)
+    ctrl = AppController(ctx)
+    false_alarm = Finding(
+        code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN, field="authors",
+        detail="author: tag 'Linda Fairstein--Narr: Allison Janney' vs folder 'Linda Fairstein'",
+        current="Linda Fairstein--Narr: Allison Janney", suggested="Linda Fairstein", source="tag")
+    real = Finding(
+        code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN, field="authors",
+        detail="author: tag 'Some Narrator' vs folder 'Isaac Asimov'",
+        current="Some Narrator", suggested="Isaac Asimov", source="tag")
+    book = BookUnit.new(source_folder=tmp_path / "Linda Fairstein" / "Cold Hit")
+    book.findings = [false_alarm, real]
+    ctx.books.upsert(book)
+    assert ctrl.upgrade_legacy_findings() == 1
+    assert ctx.books.get(book.id).findings == [real]
+    ctx.close()
 
 
 def test_combining_the_parts_of_a_split_book_leaves_one_whole_book(tmp_path):

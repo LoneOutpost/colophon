@@ -13,6 +13,9 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
+from colophon.core.normalize import normalize_key
+from colophon.core.people import split_people
+
 
 def new_batch_id() -> str:
     """A fresh id grouping the operations of one undoable action (edit/tag/move)."""
@@ -391,6 +394,8 @@ class EditChange(_Base):
     field: str
     old_value: str | None = None
     new_value: str | None = None
+    # Where the old value came from: "" when no source was recorded, None when not known.
+    old_provenance: str | None = None
 
 
 class OperationRecord(_Base):
@@ -422,14 +427,31 @@ def is_acknowledged(book: BookUnit, finding: Finding) -> bool:
     return finding.key in ack or finding.code.value in ack
 
 
+def is_settled(book: BookUnit, finding: Finding) -> bool:
+    """Whether the user gave the field the value this conflict asks for. The file's own tag still
+    disagrees until tags are written, but there is nothing left to decide. Read from the book rather
+    than recorded as a dismissal, so undoing the edit brings the warning back."""
+    if (finding.code is not FindingCode.METADATA_CONFLICT or not finding.suggested
+            or book.provenance.get(finding.field or "") != Provenance.MANUAL.value):
+        return False
+    if finding.field == "title":
+        return normalize_key(book.title or "") == normalize_key(finding.suggested)
+    if finding.field == "authors":
+        # A typed or applied value is stored as written ("A & B"), so split both sides.
+        return ({normalize_key(p) for a in book.authors for p in split_people(a)}
+                == {normalize_key(p) for p in split_people(finding.suggested)})
+    return False
+
+
 def active_findings(book: BookUnit) -> list[Finding]:
-    """The book's findings minus the dismissed ones and the codes retired from the user-facing
+    """The book's findings minus the dismissed ones, the settled ones and the codes retired from the user-facing
     surface. The single definition of "active": four callers used to spell this rule out
     separately, which was survivable while it was one `in` test and is not now that an
     acknowledgement has two shapes.
     """
     return [f for f in book.findings
-            if not is_acknowledged(book, f) and f.code not in SUPPRESSED_FINDINGS]
+            if not is_acknowledged(book, f) and not is_settled(book, f)
+            and f.code not in SUPPRESSED_FINDINGS]
 
 
 def has_identity_doubt(book: BookUnit) -> bool:

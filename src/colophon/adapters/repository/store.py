@@ -272,17 +272,19 @@ class HistoryRepo:
         now = datetime.now(UTC).isoformat()
         self.conn.executemany(
             """
-            INSERT INTO edit_history (batch_id, book_id, field, old_value, new_value, applied_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO edit_history
+                (batch_id, book_id, field, old_value, new_value, old_provenance, applied_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            [(batch_id, c.book_id, c.field, c.old_value, c.new_value, now) for c in changes],
+            [(batch_id, c.book_id, c.field, c.old_value, c.new_value, c.old_provenance, now)
+             for c in changes],
         )
         if commit:
             self.conn.commit()
 
     def list_batch(self, batch_id: str) -> list[EditChange]:
         rows = self.conn.execute(
-            "SELECT book_id, field, old_value, new_value FROM edit_history "
+            "SELECT book_id, field, old_value, new_value, old_provenance FROM edit_history "
             "WHERE batch_id = ? ORDER BY id",
             (batch_id,),
         ).fetchall()
@@ -292,6 +294,7 @@ class HistoryRepo:
                 field=r["field"],
                 old_value=r["old_value"],
                 new_value=r["new_value"],
+                old_provenance=r["old_provenance"],
             )
             for r in rows
         ]

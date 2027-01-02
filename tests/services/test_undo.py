@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from colophon.adapters.repository.store import BookUnitRepo, HistoryRepo, connect, migrate
-from colophon.core.models import BookUnit
+from colophon.core.models import BookUnit, EditChange
 from colophon.services.editing import bulk_set_field, remap_field, set_field_value
 from colophon.services.undo import undo_batch, undo_last
 
@@ -64,3 +64,28 @@ def test_undo_bulk_batch_restores_all_books(tmp_path):
     undo_batch(books, hist, batch)
     assert books.get(a.id).publisher == "Pub A"
     assert books.get(b.id).publisher == "Pub B"
+
+
+def test_undo_restores_where_the_value_came_from(tmp_path):
+    books, hist = _repos(tmp_path)
+    b = BookUnit.new(source_folder=Path("/ingest/x"))
+    b.title = "Original"
+    b.provenance["title"] = "tag"
+    books.upsert(b)
+    first = set_field_value(books, hist, b, "title", "Changed")
+    second = set_field_value(books, hist, b, "publisher", "Ace")   # nothing was recorded before
+    undo_batch(books, hist, second)
+    undo_batch(books, hist, first)
+    assert books.get(b.id).provenance == {"title": "tag"}
+
+
+def test_undoing_an_edit_recorded_by_an_older_version_leaves_the_source_alone(tmp_path):
+    books, hist = _repos(tmp_path)
+    b = BookUnit.new(source_folder=Path("/ingest/x"))
+    b.title = "Changed"
+    b.provenance["title"] = "manual"
+    books.upsert(b)
+    hist.record("old", [EditChange(book_id=b.id, field="title", old_value="Original", new_value="Changed")])
+    undo_batch(books, hist, "old")
+    assert books.get(b.id).title == "Original"
+    assert books.get(b.id).provenance == {"title": "manual"}

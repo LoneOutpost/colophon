@@ -77,6 +77,7 @@ from colophon.ui.dialogs import (
     match_dialog,
     modal,
     move_rename_dialog,
+    notify_with_undo,
     persist_dialog,
     quick_match_dialog,
     remap_dialog,
@@ -796,7 +797,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         return
                     _set_dirty(False)
                     ui.notify("Saved")
-                    repaint(list=True, nav=True, detail_book_id=b.id)
+                    repaint(list=True, nav=True, status=True, detail_book_id=b.id)
 
                 def _normalize_all() -> None:
                     for f, inp in inputs.items():
@@ -1599,16 +1600,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     if not changed:
                         ui.notify("Nothing to normalize")
                         return
-                    ui.notify(
-                        f"Normalized {changed} book(s)",
-                        actions=[
-                            {
-                                "label": "Undo",
-                                "color": "white",
-                                "handler": lambda b=batch: (controller.undo(b), refresh_list(), refresh_status()),
-                            }
-                        ],
-                    )
+                    notify_with_undo(
+                        f"Normalized {changed} book(s)", lambda: controller.undo(batch), _refresh_all)
                     _clear_selection()
 
                 norm_btn = ui.button("Normalize", icon="text_format").props("outline")
@@ -3088,8 +3081,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         _after_select()
         _persist_view()
 
-    def _undo() -> None:
-        if controller.undo_last():
+    async def _undo() -> None:
+        if await asyncio.to_thread(controller.undo_last):
             ui.notify("Undid last change")
         else:
             ui.notify("Nothing to undo")
@@ -3113,7 +3106,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 ui.button(
                     "Clear all selected", icon="clear_all", on_click=_clear_selection,
                 ).props("flat dense").tooltip("Deselect every book, including any outside the current view")
-            ui.button("Undo", icon="undo", on_click=_undo).props("flat dense")
+            ui.button("Undo", icon="undo", on_click=single_flight(_undo)).props("flat dense")
 
     # Set when the header pipeline stepper is built (below); called on every global refresh so the
     # per-stage counts stay current after a scan / match / persist.

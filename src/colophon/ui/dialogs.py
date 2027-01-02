@@ -48,6 +48,29 @@ def _safe_ui(fn: Callable[[], object]) -> None:
     except RuntimeError:
         logger.info("skipped a dialog UI update; the dialog/client context is gone")
 
+
+def notify_with_undo(
+    message: str, undo: Callable[[], object], refresh: Callable[[], object],
+) -> None:
+    """A notification with an Undo button. `undo` runs off the event loop, then `refresh` repaints.
+
+    The browser draws the button, so `ui.notify` cannot take a Python handler for it: the message
+    fails to serialize and is never shown. The button emits an event on the notification instead."""
+    # Longer than the default, to leave time to reach the button.
+    notice = ui.notification(message, timeout=10)
+
+    async def _undo() -> None:
+        await asyncio.to_thread(undo)
+        _safe_ui(lambda: ui.notify("Undone"))
+        _safe_ui(refresh)
+
+    notice.on("undo", single_flight(_undo), args=[])
+    notice.props["options"]["actions"] = [{
+        "label": "Undo", "color": "white",
+        ":handler": f"() => getElement({notice.id}).$emit('undo')",
+    }]
+
+
 # Scan-dialog "depth" choice -> scan scope. UPDATE = add new + re-process changed/stale;
 # REFRESH = force a full re-derive of everything in scope (the heal path).
 _DEPTH_TO_SCOPE = {"new_changed": ScanScope.UPDATE, "rebuild": ScanScope.REFRESH}
@@ -1107,14 +1130,14 @@ async def quick_match_dialog(
                 ui.label(note).classes("text-body2 q-pa-sm")
                 with ui.row().classes("w-full justify-end q-gutter-sm q-mt-sm"):
                     if summary.batch_id:
-                        ui.button(
-                            "Undo", icon="undo",
-                            on_click=lambda b=summary.batch_id: (
-                                controller.undo(b),
-                                ui.notify("Reverted Quick Match"),
-                                _close(),
-                            ),
-                        ).props("flat")
+                        async def _undo() -> None:
+                            with busy(undo_btn):
+                                await asyncio.to_thread(controller.undo, summary.batch_id)
+                            ui.notify("Reverted Quick Match")
+                            _close()
+
+                        undo_btn = ui.button("Undo", icon="undo").props("flat")
+                        undo_btn.on_click(single_flight(_undo))
                     escape_presses(ui.button("Close", on_click=_close))
 
         def _close() -> None:
@@ -1360,11 +1383,13 @@ async def scan_dialog(
             with body:
                 ui.label(f"Applied {count} repairs.").classes("text-subtitle1")
                 with ui.row().classes("w-full justify-end q-gutter-sm q-mt-sm"):
-                    def _undo() -> None:
-                        controller.undo(batch_id)
+                    async def _undo() -> None:
+                        with busy(undo_btn):
+                            await asyncio.to_thread(controller.undo, batch_id)
                         dialog.close()
                         refresh_all()
-                    ui.button("Undo", on_click=_undo).props("flat")
+                    undo_btn = ui.button("Undo").props("flat")
+                    undo_btn.on_click(single_flight(_undo))
 
                     def _done() -> None:
                         dialog.close()
@@ -1518,21 +1543,17 @@ async def match_dialog(
             async def _apply(plan) -> None:
                 dialog.close()
                 summary = await asyncio.to_thread(controller.apply_identify, plan)
-                actions = (
-                    [{
-                        "label": "Undo", "color": "white",
-                        "handler": lambda b=summary.batch_id: (controller.undo(b), refresh_all()),
-                    }]
-                    if summary.batch_id else None
+                message = (
+                    f"Matched {summary.auto_matched} book(s); {summary.routed_to_review} unsure"
+                    + (f"; {summary.unchecked} left to match again later" if summary.unchecked else "")
                 )
                 # The dialog's slot is gone after close(); guard the post-await UI updates.
                 _safe_ui(refresh_all)
-                _safe_ui(lambda: ui.notify(
-                    f"Matched {summary.auto_matched} book(s); "
-                    f"{summary.routed_to_review} unsure"
-                    + (f"; {summary.unchecked} left to match again later" if summary.unchecked else ""),
-                    actions=actions,
-                ))
+                if summary.batch_id:
+                    _safe_ui(lambda: notify_with_undo(
+                        message, lambda: controller.undo(summary.batch_id), refresh_all))
+                else:
+                    _safe_ui(lambda: ui.notify(message))
 
             async def _retry(plan, ids: list[str]) -> None:
                 new_plan = await controller.retry_identify(plan, ids, progress=_progress)

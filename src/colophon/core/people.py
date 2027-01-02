@@ -20,6 +20,20 @@ _AUTO_SEPARATORS = re.compile(r"\s*&\s*|\s+and\s+|\s*;\s*")
 # Cornwell"), and leaving it attached made the same author compare unequal to its own bare spelling,
 # which surfaced as a false metadata conflict. The trailing \s+ keeps 'Byron' and 'Bywater' intact.
 _BYLINE_PREFIX = re.compile(r"^\s*(?:written\s+by|author:?|by)\s+", re.IGNORECASE)
+# A narrator credit appended to an author: "Lee Smith--Narr: Linda Stephens".
+_NARRATOR_SUFFIX = re.compile(r"\s*--\s*(narr|narrated|read)\b.*$", re.IGNORECASE)
+
+
+def strip_narrator_credit(value: str) -> str:
+    """`value` without an appended narrator credit, or unchanged when the credit is all there is."""
+    return _NARRATOR_SUFFIX.sub("", value).strip() or value
+
+
+def _without_narrator_credits(entries: list[str]) -> list[str]:
+    """`entries` with each one's narrator credit removed. An entry that is only a credit is dropped,
+    unless nothing else is left. Applied per entry, so a co-author listed after a credit is kept."""
+    kept = [name for entry in entries if (name := _NARRATOR_SUFFIX.sub("", entry).strip())]
+    return kept or [entry.strip() for entry in entries if entry.strip()]
 
 
 def _looks_like_full_name(part: str) -> bool:
@@ -46,11 +60,12 @@ def split_people(value: str | None, *, separators: list[str] | None = None) -> l
 
     if separators is not None:
         pattern = "|".join(re.escape(sep) for sep in separators)
-        parts = re.split(pattern, value) if pattern else [value]
-        return [p.strip() for p in parts if p.strip()]
+        return _without_narrator_credits(re.split(pattern, value) if pattern else [value])
 
     out: list[str] = []
-    for chunk in _AUTO_SEPARATORS.split(value):
+    # Only ';' ends a credit: "Narrated by A & B" credits both.
+    entries = _without_narrator_credits(value.split(";"))
+    for chunk in (c for entry in entries for c in _AUTO_SEPARATORS.split(entry)):
         chunk = chunk.strip()
         if not chunk:
             continue
@@ -60,6 +75,14 @@ def split_people(value: str | None, *, separators: list[str] | None = None) -> l
         else:
             out.append(chunk)
     return out
+
+
+def people_disagree(left: str | None, right: str | None) -> bool:
+    """Whether two author values each name somebody the other does not. The same people in another
+    format, a dropped co-author or a blank side is not a disagreement."""
+    a = {normalize_key(p) for p in split_people(left)}
+    b = {normalize_key(p) for p in split_people(right)}
+    return bool(a and b) and not (a <= b or b <= a)
 
 
 def names_disagree(folder_name: str, value: str) -> bool:

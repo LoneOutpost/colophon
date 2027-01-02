@@ -377,12 +377,12 @@ def render_manage(controller: AppController, initial_kind: str | None = None,
         _render_suggestions()
         _render_entries()
 
-    def _do_undo() -> None:
+    async def _do_undo() -> None:
         batch_id = state["last_batch"]
         if not batch_id:
             return
-        controller.undo(batch_id)  # type: ignore[arg-type]
-        state["last_batch"] = None
+        state["last_batch"] = None   # before the wait, so a second click does nothing
+        await asyncio.to_thread(controller.undo, batch_id)
         _selected().clear()
         ui.notify("Reverted")
         refresh()
