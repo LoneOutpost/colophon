@@ -15,7 +15,7 @@ from colophon.core.chapters import Chapter
 from colophon.core.graph_view import FolderRow
 from colophon.core.models import BookUnit
 from colophon.ui.batch_log import BatchItem, BatchLog
-from colophon.ui.chrome import pressable
+from colophon.ui.chrome import help_button, pressable
 from colophon.ui.dialogs import chapter_edit_dialog, modal
 from colophon.ui.graph_view import _render_folder
 from tests.ui.test_workspace_queue import _queue_scope, library  # noqa: F401
@@ -101,6 +101,41 @@ def test_opening_a_folder_shows_its_subfolders_and_closing_hides_them(client):
     assert not all(a.visible for a in child.ancestors())
 
 
+def test_folders_at_one_level_line_up_with_or_without_subfolders(client):
+    # An expandable folder's header is a Quasar item, which has 16px (`md`) of padding.
+    _draw(client, _folder(children=[]))
+    [row] = [e for e in _of(client, "Row") if "colophon-tree-folder" in e.classes]
+    assert "q-pl-md" in row.classes
+    facts, *_actions = row.default_slot.children
+    assert "col" in facts.classes, "the buttons are not pushed to the right-hand edge"
+
+
+def test_a_folders_details_wrap_instead_of_running_under_its_buttons(client):
+    _draw(client, _folder(children=[], badges=["AUTHOR"]))
+    [name] = [e for e in _of(client, "Label") if e.text == _NAME]
+    details = name.parent_slot.parent
+    assert "col" in details.classes and "no-wrap" not in details.classes
+    [badge] = [e for e in details.default_slot.children if getattr(e, "text", "") == "AUTHOR"]
+    assert badge._props["multi-line"] is True
+
+
+def test_help_opens_from_a_button_and_not_only_on_hover(client):
+    with client:
+        with help_button("Filter syntax"):
+            ui.label("Type any words")
+    [button] = _of(client, "Button")
+    [panel] = _of(client, "Menu")
+    assert button._props["aria-label"] == panel._props["aria-label"] == "Filter syntax"
+    assert panel._props["role"] == "dialog" and panel in button.descendants()
+    assert _of(client, "Label")[0] in panel.descendants()
+    assert not _of(client, "Tooltip")
+
+
+def test_every_help_icon_is_a_help_button():
+    found = [p.name for p in _SOURCES if re.search(r'icon(\(|=)"help_outline"', p.read_text())]
+    assert found == ["chrome.py"]
+
+
 async def test_a_queue_group_header_says_which_group_it_opens(
     loop_registered, library, monkeypatch,  # noqa: F811
 ):
@@ -135,7 +170,7 @@ def test_a_pressable_item_works_from_the_keyboard(client):
 def test_nothing_reacts_only_to_the_mouse():
     # `cursor-pointer` marks something to click. A control is a button, or goes through `pressable`.
     # A book row may have it too, because the title inside the row opens the book from the keyboard.
-    allowed = re.compile(r"role=button tabindex=0|data-opens-book|help_outline")
+    allowed = re.compile(r"role=button tabindex=0|data-opens-book")
     found = [f"{p.name}: {line.strip()}" for p in _SOURCES for line in p.read_text().splitlines()
              if "cursor-pointer" in line and not allowed.search(line)]
     assert not found

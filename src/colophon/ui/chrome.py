@@ -39,6 +39,20 @@ def pressable[E: ui.element](element: E, on_press: Callable[[], object], *, name
     return element
 
 
+@contextmanager
+def help_button(name: str) -> Iterator[None]:
+    """A question-mark button that opens a small panel, filled by the body of the `with`. A tooltip
+    would only show on hover, so it could not be read from the keyboard or on a touch screen."""
+    with name_control(ui.button(icon="help_outline"), name).props("flat dense round").classes(
+        "colophon-muted"
+    ):
+        # Text, not choices, so it is announced as a dialog and not as a menu.
+        with name_control(ui.menu(), name).props("role=dialog"), ui.element("div").classes(
+            "colophon-help q-pa-md"
+        ):
+            yield
+
+
 def hold_open[E: ui.element](element: E) -> E:
     """While `element` is in a dialog, Escape does not close that dialog. For a running job, or results
     that took a while to get and have not been applied. See ui/assets/dialog_escape.js."""

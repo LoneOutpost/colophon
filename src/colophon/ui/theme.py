@@ -388,6 +388,10 @@ body.body--dark { color: #ece4d8; }
 /* Cap wide explanatory tooltips so a multi-sentence hint wraps into a readable
    column instead of stretching across the viewport. */
 .colophon-tip { max-width: 22rem; }
+/* Quasar breaks a wrapped badge in the middle of a word. */
+.colophon-chip.q-badge--multi-line { word-break: normal; overflow-wrap: anywhere; }
+/* The panel a help button opens. */
+.colophon-help { max-width: 24rem; line-height: 1.5; }
 /* Quasar's tooltip grey puts its text at 4.41:1. */
 .q-tooltip { background: #5f5a53; }
 /* Header brand mark: the Colophon emblem, tone-swapped by theme (warm ink on the

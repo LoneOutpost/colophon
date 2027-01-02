@@ -69,6 +69,11 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Screen readers skip cover pictures, which were announced without a name.
 - Orange and red text is readable in dark mode, and the page links fit a window 320
   pixels wide.
+- The help for the filter syntax and for the graph's badges opens from a button, so it
+  can be read with the keyboard or on a touch screen. It used to show only on hover.
+- Folders in the graph's Tree view line up with the others at their level, and their
+  buttons are all at the right-hand edge. On a phone their details wrap and no longer
+  run under the buttons.
 - Saving a book in Details updates the counts in the bottom bar.
 - A book leaves the Queue once its title or author is set to what a warning suggested,
   typed or with the button. A second warning about the same value used to keep it there.
