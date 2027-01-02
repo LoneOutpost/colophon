@@ -15,6 +15,7 @@ from nicegui import app, ui
 PRIMARY = "#b04e30"        # light accent: white-on-fill 5.28, on surface 5.03
 POSITIVE = "#15803d"       # badge fill: white text 5.02
 WARNING = "#b45309"        # badge fill: white text 5.02
+INFO = "#0369a1"
 NEGATIVE = "#dc2626"       # badge fill: white text 4.83
 ACCENT_LIGHT = "#b04e30"
 ACCENT_DARK = "#d6754f"    # as text on dark surface 5.00
@@ -316,6 +317,12 @@ body.body--dark { color: #ece4d8; }
 /* A fix can carry a whole title. It wraps as text beside its icon. */
 .colophon-attention-item .q-btn { padding: 4px 8px; }
 .colophon-attention-item .q-btn__content { flex-wrap: nowrap; text-align: left; }
+/* Quasar gives the warning one dark text, which is hard to read on this fill. Its rule is
+   `color: var(--q-dark) !important` in a cascade layer, which no rule here can override, so this
+   changes the variable. */
+.q-notification.bg-warning { --q-dark: #fff; }
+/* The names to merge scroll by themselves, so a long selection keeps Merge and Cancel in reach. */
+.colophon-merge-names { max-height: 10rem; overflow-y: auto; }
 /* Manage: pairs of names that may be one. The buttons sit beside the names, or under them when narrow. */
 .colophon-name-pairs { background: var(--colophon-surface); border: 1px solid var(--colophon-line);
   border-radius: 8px; padding: 12px 16px; }
@@ -459,7 +466,7 @@ def apply_theme() -> None:
         accent=PRIMARY,
         positive=POSITIVE,
         negative=NEGATIVE,
-        info="#0ea5e9",
+        info=INFO,
         warning=WARNING,
         dark=SURFACE_DARK,        # elevated dark surface (cards, header)
         dark_page=PAGE_DARK,      # dark page background

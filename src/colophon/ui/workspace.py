@@ -134,6 +134,7 @@ def _move_focus(ids: list[str], current: str | None, delta: int) -> str | None:
 
 # Short state label + outline tone (see theme.BADGE_TEXT_LIGHT) for the per-row state badge.
 _PAGE = 50  # book rows rendered per chunk; ~a viewport, the rest fill in on scroll
+_KEEP_ROWS = 300  # most book rows redrawn after an action; each takes about 4 ms of the event loop
 _NAV_PAGE = 80  # navigator entity rows (author/series/franchise) rendered per chunk
 _FILES_PAGE = 50  # Details-pane file rows rendered per "Show more"; each row is ~25 elements
 # Queue group kind -> (icon, Quasar color) for its header in the Queue scope.
@@ -2014,11 +2015,11 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             return
         _queue_view.update(open=set(), sig=None)
         books = _visible_books()
-        # As in the Queue: after an action on the same list, draw as many rows as before and leave the
-        # scroll alone, so the book that gets focus is there and in view.
+        # As in the Queue: after an action on the same list, draw as many rows as before (up to a limit)
+        # and leave the scroll alone, so the book that gets focus is there and in view.
         sig = (*_list_signature(), view["sort"])
         same_view = sig == _list_view["sig"]
-        was_shown = _list_view["rendered"] if same_view else 0
+        was_shown = min(_list_view["rendered"], _KEEP_ROWS) if same_view else 0
         _list_view.update(books=books, rendered=0, sig=sig)
         _sync_deselect_btn()   # the visible set changed -> re-label deselect (visible vs all)
         with list_container:
@@ -2292,9 +2293,9 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             with ui.row().classes("items-center q-gutter-xs q-mt-xs"):
                 ui.label("Fields:").classes("text-caption colophon-muted")
                 for tok in PARSE_TOKENS:
-                    badge = ui.badge(f"${tok.name}").props("color=grey-7 outline")
+                    badge = outline_badge(f"${tok.name}", "neutral")
                     if tok.field is None:  # $Skip
-                        badge.props("color=grey-5").tooltip("Matches and discards a run")
+                        badge.tooltip("Matches and discards a run")
 
             pattern_input = ui.input("Pattern", value=initial_pattern).props(
                 "dense clearable"
@@ -2423,9 +2424,9 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             with ui.row().classes("items-center q-gutter-xs q-mt-xs"):
                 ui.label("Fields:").classes("text-caption colophon-muted")
                 for tok in PARSE_TOKENS:
-                    badge = ui.badge(f"${tok.name}").props("color=grey-7 outline")
+                    badge = outline_badge(f"${tok.name}", "neutral")
                     if tok.field is None:  # $Skip
-                        badge.props("color=grey-5").tooltip("Matches and discards a run")
+                        badge.tooltip("Matches and discards a run")
 
             pattern_input = ui.input("Pattern", value=initial).props(
                 "dense clearable").classes("w-full q-mt-sm")
