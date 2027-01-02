@@ -1,5 +1,7 @@
 """The Manage page's list of names that are probably one name written two ways."""
 
+from types import SimpleNamespace
+
 import pytest
 from nicegui.client import Client
 from nicegui.page import page
@@ -74,9 +76,7 @@ async def test_the_merge_starts_from_the_suggested_name_and_can_be_undone(loop_r
     shown = _page(controller, "author")
     shown.press(shown.named("Merge Alan Furst and Furst, Alan"))
     await shown.settle()
-    target = next(e for e in shown._of("Select") if e._props.get("label") == "Merge into")
-    assert target.value == "Alan Furst"
-    assert set(target.options) == {"Alan Furst", "Furst, Alan"}
+    assert _target(shown).value == "Alan Furst"
     shown.press([b for b in shown._of("Button") if b.text == "Merge"][-1])
     await shown.settle()
     assert _authors(controller) == {"Alan Furst", "Vince Flynn"}
@@ -92,13 +92,56 @@ def _visible(shown) -> list[str]:
             if not any(type(a).__name__ == "Dialog" for a in e.ancestors())]
 
 
+def _target(shown):
+    # A text box, so that what it shows is what is saved. In a select, a typed name counted only
+    # after Enter, and pressing Merge used the suggested one instead.
+    return next(e for e in shown._of("Input") if e._props.get("label") == "Merge into")
+
+
+async def test_a_typed_target_is_used(loop_registered, controller):  # noqa: F811
+    shown = _page(controller, "author")
+    shown.press(shown.named("Merge Alan Furst and Furst, Alan"))
+    await shown.settle()
+    with shown._client:
+        _target(shown).set_value("A. Furst")
+    shown.press([b for b in shown._of("Button") if b.text == "Merge"][-1])
+    await shown.settle()
+    assert _authors(controller) == {"A. Furst", "Vince Flynn"}
+
+
+async def test_a_merge_that_changes_nothing_says_so(loop_registered, controller, monkeypatch):  # noqa: F811
+    said: list[str] = []
+    monkeypatch.setattr("colophon.ui.manage.ui.notify", lambda text, **_kw: said.append(text))
+    monkeypatch.setattr(controller, "merge_catalog_entries",
+                        lambda *_a: SimpleNamespace(batch_id=None, affected_count=0, affected_ids=[]))
+    shown = _page(controller, "author")
+    shown.press(shown.named("Merge Alan Furst and Furst, Alan"))
+    await shown.settle()
+    shown.press([b for b in shown._of("Button") if b.text == "Merge"][-1])
+    await shown.settle()
+    assert said == ["No books were changed"]
+
+
+async def test_focus_moves_to_the_next_suggestion(loop_registered, controller, monkeypatch):  # noqa: F811
+    # The pressed button is rebuilt away, which would leave focus at the top of the page.
+    ran: list[str] = []
+    monkeypatch.setattr(Client, "run_javascript", lambda _self, code, **_kw: ran.append(code))
+    shown = _page(controller, "genre")
+    shown.click("1 in Series")
+    await shown.settle()
+    merge = shown.named("Merge Mitch Rapp and Rapp")
+    assert f"getHtmlElement({merge.id})" in ran[-1]
+    shown.press(shown.named("Keep separate: Mitch Rapp and Rapp"))
+    await shown.settle()
+    other = next(b for b in shown._of("Button") if b.text == "1 in Authors")
+    assert f"getHtmlElement({other.id})" in ran[-1]
+
+
 async def test_another_target_can_be_chosen(loop_registered, controller):  # noqa: F811
     shown = _page(controller, "author")
     shown.press(shown.named("Merge Alan Furst and Furst, Alan"))
     await shown.settle()
-    target = next(e for e in shown._of("Select") if e._props.get("label") == "Merge into")
-    with shown._client:
-        target.set_value("Furst, Alan")
+    shown.press(shown.named("Use Furst, Alan"))
     shown.press([b for b in shown._of("Button") if b.text == "Merge"][-1])
     await shown.settle()
     assert _authors(controller) == {"Furst, Alan", "Vince Flynn"}
@@ -134,5 +177,15 @@ async def test_suggestions_for_other_kinds_are_one_press_away(loop_registered, c
 
 
 async def test_the_filter_narrows_the_suggestions(loop_registered, controller):  # noqa: F811
-    assert not any("(2 books)" in (t or "") for t in _visible(_page(controller, "author", "flynn")))
-    assert any("(2 books)" in (t or "") for t in _visible(_page(controller, "author", "furst")))
+    shown = _page(controller, "author")
+    box = next(e for e in shown._of("Input") if e._props.get("aria-label") == "Filter entries")
+    with shown._client:
+        box.set_value("rapp")
+    await shown.settle()
+    assert not any("(2 books)" in (t or "") for t in _visible(shown))
+    assert any(b.text == "1 in Series" for b in shown._of("Button"))
+    with shown._client:
+        box.set_value("furst")
+    await shown.settle()
+    assert any("(2 books)" in (t or "") for t in _visible(shown))
+    assert not any(b.text == "1 in Series" for b in shown._of("Button"))
