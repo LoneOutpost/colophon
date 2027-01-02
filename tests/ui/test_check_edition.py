@@ -51,6 +51,18 @@ async def test_a_row_says_how_far_off_it_is_and_can_be_kept(loop_registered, tmp
     ctx.close()
 
 
+async def test_the_answers_are_part_of_the_books_row(loop_registered, tmp_path, monkeypatch):  # noqa: F811
+    # Beside the row they broke the list for screen readers, and focus was lost when the row went away.
+    ctx, ctrl = _library(tmp_path)
+    workspace = await _render(ctrl, restored=_queue_scope("check_edition"), monkeypatch=monkeypatch)
+    row = next(e for e in workspace._of("Item") if "data-row" in e._props)
+    buttons = [d.text for d in row.descendants() if type(d).__name__ == "Button"]
+    assert buttons == ["Find another edition", "Keep this edition"]
+    opens_book = next(d for d in row.descendants() if "data-opens-book" in d._props)
+    assert not [d for d in opens_book.descendants() if type(d).__name__ == "Button"]
+    ctx.close()
+
+
 async def test_lengths_are_looked_up_only_when_asked(loop_registered, tmp_path, monkeypatch):  # noqa: F811
     ctx, ctrl = _library(tmp_path, known=False)
     workspace = await _render(ctrl, restored=_queue_scope("check_edition"), monkeypatch=monkeypatch)

@@ -14,6 +14,8 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from nicegui import app, background_tasks, ui
@@ -1774,8 +1776,9 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         _after_select()
         _persist_view()
 
-    def _build_row(book, note: str | None = None) -> None:
-        # `note` (the Queue's reason for a lone book) renders as a caption under the byline.
+    def _build_row(book, note: str | None = None, actions: Callable[[], None] | None = None) -> None:
+        # `note` (the Queue's reason for a lone book) renders as a caption under the byline, and
+        # `actions` builds buttons along the bottom of the row.
         # Every book is always individually selectable. The leading checkbox
         # toggles selection; clicking the title section opens the detail view.
         # Rows are keyboard-navigable; the focused row is tinted.
@@ -1838,7 +1841,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         ).tooltip(f"{field.capitalize()}: {controller.source_tooltip(prov)}")
                 if note:
                     # Muted, not text-warning: the warning hue misses AA as text on the dark surface.
-                    ui.label(note).classes("text-caption colophon-muted ellipsis").tooltip(note)
+                    ui.label(note).classes("text-caption colophon-muted book-row-note").tooltip(note)
                 # Line 3: the file facts, then genre/tag chips. Kept on one line, never wrapped.
                 total = sum(sf.duration_seconds for sf in book.source_files)
                 quality = book_quality_summary(book.source_files)
@@ -1868,6 +1871,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                             ).classes("colophon-tag-chip colophon-tag-more").tooltip(
                                 " · ".join(rest)
                             )
+            if actions is not None:
+                item.classes("book-row-wrap")
+                with ui.row().classes("book-row-actions"):
+                    actions()
 
     def _update_list_footer() -> None:
         el = _list_footer["el"]
@@ -1886,24 +1893,24 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         repaint(list=True, nav=True)
 
     def _edition_actions(book) -> None:
-        with ui.row().classes("queue-group-actions"):
-            name_control(
-                ui.button("Find another edition", icon="travel_explore", on_click=lambda: compare_dialog(
-                    controller, book, show_detail=show_detail, other_editions=True,
-                    refresh_list=lambda: repaint(list=True, nav=True, status=True),
-                )).props("outline dense no-caps"),
-                f"Find another edition of {book.title}")
-            name_control(
-                ui.button("Keep this edition", icon="done", on_click=lambda: _keep_edition(book)).props(
-                    "flat dense no-caps"),
-                f"Keep this edition for {book.title}")
+        name_control(
+            ui.button("Find another edition", icon="travel_explore", on_click=lambda: compare_dialog(
+                controller, book, show_detail=show_detail, other_editions=True,
+                refresh_list=lambda: repaint(list=True, nav=True, status=True),
+            )).props("outline dense no-caps"),
+            f"Find another edition of {book.title}")
+        name_control(
+            ui.button("Keep this edition", icon="done", on_click=lambda: _keep_edition(book)).props(
+                "flat dense no-caps"),
+            f"Keep this edition for {book.title}")
 
     def _edition_lookup() -> None:
         """Offer to ask for the lengths not known yet. Asking sends IDs out, so it waits for a click."""
         ids = controller.editions_to_look_up()
         if not ids:
             return
-        with ui.column().classes("w-full q-pa-sm gap-2"):
+        with ui.column().classes("w-full q-pa-sm gap-2") as box:
+            box.props["data-row"] = "edition-lookup"   # focus goes to the first book once it is gone
             ui.label(
                 "Compares each book's length with the edition its Audible ID names. A large difference "
                 "can mean the ID belongs to another recording. Looking up a length sends the ID to "
@@ -1939,9 +1946,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             for book in books[start:end]:
                 if scope["kind"] == "check_quality":
                     notes[book.id] = _mixed_quality(book)
-                _build_row(book, note=notes.get(book.id))
-                if editions:
-                    _edition_actions(book)
+                _build_row(book, note=notes.get(book.id),
+                           actions=partial(_edition_actions, book) if editions else None)
         _list_view["rendered"] = end
         _update_list_footer()
 

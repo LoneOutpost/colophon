@@ -183,6 +183,15 @@ body.body--dark { color: #ece4d8; }
 /* The checkbox and cover sections take Quasar's avatar minimum (56px) plus 16px padding each, sized
    for a 40px avatar neither of them is. Sizing them to their content hands that width to the title. */
 .book-row .q-item__section--avatar { min-width: 0; padding-right: 8px; }
+/* A note is a sentence, and the end of it can be what decides ("read by Frank Muller"). */
+.book-row .book-row-note { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; overflow: hidden; }
+/* Buttons that answer the row's question go under its text, inside the row. */
+.book-row-wrap { flex-wrap: wrap; }
+.book-row-wrap > .q-item__section--main { flex-basis: 60%; }
+.book-row-actions { flex: 1 0 100%; gap: 4px; padding-top: 4px; padding-left: 47px; }
+.book-row-actions .q-btn { padding: 2px 8px; }
+@media (max-width: 599px) { .book-row-actions { padding-left: 0; } }
 /* A queue group header: one cause, not one book. Same rhythm as a book row, no card chrome; its
    opened rows sit flush like any other list rows. */
 .colophon-queue-group .q-expansion-item__container > .q-item { min-height: 40px; padding: 4px 8px;

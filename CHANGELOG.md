@@ -45,6 +45,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Moving through the Books list with J, K or the arrow keys moves the browser's own
   focus, so screen readers announce each book. Tab reaches book titles too, and
   focus stays in place when an action such as "Keep both" updates the list.
+- A note under a book in the lists that need a decision wraps instead of being cut
+  off, and the "Check edition" buttons belong to their book's row.
 - Selecting a book with Space no longer scrolls the list back to the top, and
   pressing Enter or Space on a Queue heading no longer also acts on a book.
 - Escape closes a dialog when nothing in it has changed. It stays open when
