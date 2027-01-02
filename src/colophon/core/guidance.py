@@ -11,7 +11,7 @@ from enum import StrEnum
 from typing import Literal, NamedTuple
 
 from colophon.core.models import Finding, FindingCode, FindingSeverity
-from colophon.core.people import people_disagree
+from colophon.core.people import author_value, people_disagree
 
 
 class FixAction(StrEnum):
@@ -231,13 +231,18 @@ def upgrade_legacy_conflict(finding: Finding) -> Finding | None:
     """Bring a METADATA_CONFLICT stored before findings carried structure up to date: the same
     finding with its field, disputed value and folder value filled in, or None when it should be
     dropped: it came from a retired check, or it reports two authors that now count as the same.
+    An author conflict's suggestion is also brought to the form the author field stores.
     Anything else (already structured, another code, a title
     residual that came from filenames rather than the folder) is returned unchanged."""
     if finding.code != FindingCode.METADATA_CONFLICT:
         return finding
     detail = finding.detail or ""
-    if (m := _AUTHOR_VS_FOLDER.match(detail)) and not people_disagree(m["tag"], m["folder"]):
-        return None
+    if m := _AUTHOR_VS_FOLDER.match(detail):
+        if not people_disagree(m["tag"], m["folder"]):
+            return None
+        # Also for a structured one: it may have been stored with the folder's own wording.
+        return finding.model_copy(update={"field": "authors", "current": m["tag"],
+                                          "suggested": author_value(m["folder"]), "source": "tag"})
     if finding.field is not None:
         return finding
     if _RETIRED_AUTHOR_NOT_IN_PATH.match(detail):
@@ -248,9 +253,6 @@ def upgrade_legacy_conflict(finding: Finding) -> Finding | None:
     if m := _TITLE_VS_FOLDER.match(detail):
         return finding.model_copy(update={"field": "title", "current": m["title"],
                                           "suggested": m["folder"], "source": "title"})
-    if m := _AUTHOR_VS_FOLDER.match(detail):
-        return finding.model_copy(update={"field": "authors", "current": m["tag"],
-                                          "suggested": m["folder"], "source": "tag"})
     if m := _FOLDER_NAME.match(detail):
         return folder_name_conflict(m["folder"], m["value"]).model_copy(
             update={"severity": finding.severity})

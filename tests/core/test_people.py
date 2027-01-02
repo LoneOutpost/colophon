@@ -1,4 +1,4 @@
-from colophon.core.people import people_disagree, split_people
+from colophon.core.people import author_value, people_disagree, split_people
 
 
 def test_splits_multiple_full_names_on_comma():
@@ -133,3 +133,15 @@ def test_a_co_author_after_a_narrator_credit_is_kept():
 
 def test_a_narrator_credit_in_its_own_entry_is_not_a_person():
     assert split_people("Lee Smith; --Narr: Linda Stephens") == ["Lee Smith"]
+
+
+def test_an_author_value_names_each_person_separately():
+    assert author_value("Arthur Clarke & Stephen Baxter") == "Arthur Clarke; Stephen Baxter"
+    assert author_value("By Bernard Cornwell") == "Bernard Cornwell"
+    assert author_value("Lee Smith--Narr: Linda Stephens; John Roe") == "Lee Smith; John Roe"
+
+
+def test_an_author_value_leaves_commas_alone():
+    # "Last, First" and two names look the same, so splitting could cut one author in half.
+    assert author_value("Le Guin, Ursula K.") == "Le Guin, Ursula K."
+    assert author_value("Le Guin, Ursula K. & Herbert, Frank") == "Le Guin, Ursula K.; Herbert, Frank"

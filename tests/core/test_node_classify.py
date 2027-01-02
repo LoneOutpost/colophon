@@ -1280,3 +1280,17 @@ def test_a_title_conflict_raised_on_the_copy_reaches_the_stored_book():
     stored.acknowledged_findings = [conflict.key]
     sync_derived_conflicts(stored, stored.model_copy(update={"findings": []}))
     assert stored.findings == [] and stored.acknowledged_findings == []   # retracted, dismissal too
+
+
+def test_an_author_conflict_suggests_the_folders_people_separately():
+    from colophon.core.models import EmbeddedTags, SourceFile
+    from colophon.core.node_classify import _fill_down
+    g = Graph()
+    _node(g, "/lib/Arthur Clarke & Stephen Baxter", "author", "Arthur Clarke & Stephen Baxter", "")
+    b = _book("/lib/Arthur Clarke & Stephen Baxter/Time's Eye", authors=["Zed Quill"], prov="tag")
+    b.source_files = [SourceFile(path=b.source_folder / "a.mp3", size=1, duration_seconds=1.0, ext="mp3",
+                                 tags=EmbeddedTags(artist="Zed Quill"))]
+    _fill_down(g, [b], {}, root=Path("/lib"), author_depth=None)
+    [conflict] = [f for f in b.findings if f.field == "authors"]
+    assert conflict.suggested == "Arthur Clarke; Stephen Baxter"
+    assert conflict.detail == "author: tag 'Zed Quill' vs folder 'Arthur Clarke & Stephen Baxter'"
