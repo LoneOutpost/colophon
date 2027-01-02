@@ -910,7 +910,7 @@ def _fill_down(graph: Graph, books: list[BookUnit], evidenced: dict[str, bool], 
     from colophon.core.metadata_quality import author_junk
     from colophon.core.models import Finding, FindingCode, FindingSeverity, Provenance
     from colophon.core.normalize import normalize_key, proper_case_if_shouting
-    from colophon.core.people import split_people
+    from colophon.core.people import people_disagree, split_people
     from colophon.core.reconcile import _demote_numeric_author
     pattern = compile_template(filename_template) if filename_template else None
     non_author = {"franchise", "series", "container"}
@@ -1025,10 +1025,7 @@ def _fill_down(graph: Graph, books: list[BookUnit], evidenced: dict[str, bool], 
         # people in a different format ('Clarke, Baxter' vs 'Clarke and Baxter') or a dropped co-author
         # ('McCaffrey & Scarborough' vs 'McCaffrey'). Suppress when the sets match or one contains the
         # other; flag only a genuine disagreement.
-        tag_people = {normalize_key(p) for p in split_people(tag_artist or "")}
-        folder_people = {normalize_key(p) for p in split_people(classified or "")}
-        disagree = bool(tag_people and folder_people) and not (
-            tag_people <= folder_people or folder_people <= tag_people)
+        disagree = people_disagree(tag_artist, classified)
         if (tag_artist and classified and author_junk(tag_artist) == 0 and author_junk(classified) == 0
                 and disagree):
             raised = Finding(

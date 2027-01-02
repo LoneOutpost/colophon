@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from colophon.adapters.repository.store import BookUnitRepo, HistoryRepo
-from colophon.core.fields import EDITABLE_TO_PROVENANCE, get_field, set_field
+from colophon.core.fields import EDITABLE_TO_PROVENANCE, field_provenance, get_field, set_field
 from colophon.core.genre_policy import GenrePolicy
 from colophon.core.models import BookUnit, EditChange, EmbeddedTags, Provenance, new_batch_id
 from colophon.core.normalize import FIELD_NORMALIZERS
@@ -39,14 +39,15 @@ def embedded_value(tags: EmbeddedTags, key: str) -> str | None:
 def _apply(
     book: BookUnit, field: str, value: str | None, *, provenance: str = Provenance.MANUAL.value
 ) -> EditChange:
-    old = get_field(book, field)
+    old, old_provenance = get_field(book, field), field_provenance(book, field) or ""
     set_field(book, field, value)
     actual = get_field(book, field)  # truth after set (a no-op set leaves this == old)
     if actual != old:
         # Provenance is keyed by the stored model attribute (e.g. "authors"), not the
         # editable field key ("author"), to match reconcile.py and field_provenance().
         book.provenance[EDITABLE_TO_PROVENANCE[field]] = provenance
-    return EditChange(book_id=book.id, field=field, old_value=old, new_value=actual)
+    return EditChange(book_id=book.id, field=field, old_value=old, new_value=actual,
+                      old_provenance=old_provenance)
 
 
 def _commit(

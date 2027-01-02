@@ -12,6 +12,7 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from colophon.core.models import Provenance
+from colophon.core.people import strip_narrator_credit
 from colophon.core.sequence_affix import clean_title
 
 if TYPE_CHECKING:
@@ -25,8 +26,6 @@ _MAX_YEAR = date.today().year + 1   # seeded once at import; a next-year pub dat
 # whitespace — so a real title that merely opens with letters and digits ("SSN", "1Q84", "Apollo 13")
 # is untouched.
 _CATALOG_PREFIX = re.compile(r"^[A-Z]{2,4}\d{2,3}[a-z]?\s+")
-# A narrator credit appended to an author: "Lee Smith--Narr: Linda Stephens".
-_NARRATOR_SUFFIX = re.compile(r"\s*--\s*(narr|narrated|read)\b.*$", re.IGNORECASE)
 # A fractional duration a ripper appended to a title: "Sharpe's Skirmish-55.9". The INTEGER form
 # ("-237", "-184") is already removed upstream by clean_title's trailing-index rule, so only the
 # decimal case belongs here — a second rule for the integer form would be a duplicate that drifts.
@@ -56,16 +55,8 @@ def repair_fields(book: BookUnit) -> bool:
     # A narrator credit appended to an author ("Lee Smith--Narr: Linda Stephens") — never let the
     # strip empty the author.
     if book.authors and book.provenance.get("authors") != Provenance.MANUAL.value:
-        cleaned_authors = []
-        authors_changed = False
-        for author in book.authors:
-            stripped_author = _NARRATOR_SUFFIX.sub("", author).strip()
-            if stripped_author and stripped_author != author:
-                cleaned_authors.append(stripped_author)
-                authors_changed = True
-            else:
-                cleaned_authors.append(author)
-        if authors_changed:
+        cleaned_authors = [strip_narrator_credit(author) for author in book.authors]
+        if cleaned_authors != book.authors:
             book.authors = cleaned_authors
             changed = True
     # C1: drop an impossible publish year.

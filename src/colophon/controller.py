@@ -1003,7 +1003,7 @@ class AppController:
     _IDENTITY_MARKER = "identity_backfill_fingerprint"
     # Raise this when the rules behind stored findings change, so the next startup rebuilds them even
     # though the catalog itself is the same.
-    _IDENTITY_RULES = 2
+    _IDENTITY_RULES = 3
 
     def _catalog_fingerprint(self) -> str:
         """A cheap digest of everything the identity backfill reads: the books, the graph, and the
@@ -2458,20 +2458,16 @@ class AppController:
 
     def apply_finding_suggestion(self, book: BookUnit, key: str) -> BookUnit:
         """Fix a conflict finding with the folder's value: write `suggested` into the finding's field
-        as a manual edit (the detail editor's Save path, so it is undoable), then acknowledge it.
-
-        The acknowledgement is needed because the album check compares the file's own tag, which a
-        book edit does not change; the next Write tags fixes the file. Returns the updated book,
-        followed to its current id in case the scoped re-derive churned it."""
+        as a manual edit (the detail editor's Save path, so it is undoable). That settles the finding
+        and any other that asked for the same value (see `is_settled`); the next Write tags fixes the
+        file. Returns the updated book, followed to its current id in case the scoped re-derive
+        churned it."""
         finding = next((f for f in self._active_findings(book) if f.key == key), None)
         if finding is None or finding.field not in _SUGGESTION_FIELDS or not finding.suggested:
             raise ValueError(f"no folder value to apply for finding {key!r}")
         self.save_fields(book, {_SUGGESTION_FIELDS[finding.field]: finding.suggested})
-        # save_fields' re-derive may have written a fresh copy; acknowledge on the stored book so the
-        # upsert does not overwrite that copy with this stale object.
-        updated = self.get_book(self.resolve_detail_target(book) or book.id) or book
-        self.acknowledge_finding(updated, key)
-        return updated
+        # save_fields' re-derive may have written a fresh copy.
+        return self.get_book(self.resolve_detail_target(book) or book.id) or book
 
     def tag_plan(self, book: BookUnit) -> TagPlan:
         """The dry-run preview of writing this book's metadata into its files."""
@@ -2599,7 +2595,9 @@ class AppController:
         return self.ctx.history.list_batch(batch_id)
 
     def undo(self, batch_id: str) -> None:
-        undo_batch(self.ctx.books, self.ctx.history, batch_id)
+        """Put back what `batch_id` changed, then re-check those books, so their score, state and
+        warnings belong to the restored values. Slow for a large batch: call it off the event loop."""
+        self._resync_books(undo_batch(self.ctx.books, self.ctx.history, batch_id))
 
     def undo_last(self) -> bool:
         batch_id = self.ctx.history.latest_batch_id()

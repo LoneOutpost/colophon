@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from colophon.adapters.repository.store import BookUnitRepo, HistoryRepo
 from colophon.core.catalog import entry_names, remap_names
-from colophon.core.fields import get_field, set_field
+from colophon.core.fields import field_provenance, get_field, set_field
 from colophon.core.models import EditChange, new_batch_id
 
 
@@ -29,7 +29,8 @@ def apply_catalog_mapping(
         new_value = "; ".join(remapped) if remapped else None
         if new_value == old_value:
             continue
-        changes.append(EditChange(book_id=book.id, field=kind, old_value=old_value, new_value=new_value))
+        changes.append(EditChange(book_id=book.id, field=kind, old_value=old_value, new_value=new_value,
+                                  old_provenance=field_provenance(book, kind) or ""))
         set_field(book, kind, new_value)
         book.touch()
         touched.append(book)

@@ -1091,14 +1091,14 @@ async def quick_match_dialog(
                 ui.label(note).classes("text-body2 q-pa-sm")
                 with ui.row().classes("w-full justify-end q-gutter-sm q-mt-sm"):
                     if summary.batch_id:
-                        ui.button(
-                            "Undo", icon="undo",
-                            on_click=lambda b=summary.batch_id: (
-                                controller.undo(b),
-                                ui.notify("Reverted Quick Match"),
-                                _close(),
-                            ),
-                        ).props("flat")
+                        async def _undo() -> None:
+                            with busy(undo_btn):
+                                await asyncio.to_thread(controller.undo, summary.batch_id)
+                            ui.notify("Reverted Quick Match")
+                            _close()
+
+                        undo_btn = ui.button("Undo", icon="undo").props("flat")
+                        undo_btn.on_click(single_flight(_undo))
                     escape_presses(ui.button("Close", on_click=_close))
 
         def _close() -> None:
@@ -1344,11 +1344,13 @@ async def scan_dialog(
             with body:
                 ui.label(f"Applied {count} repairs.").classes("text-subtitle1")
                 with ui.row().classes("w-full justify-end q-gutter-sm q-mt-sm"):
-                    def _undo() -> None:
-                        controller.undo(batch_id)
+                    async def _undo() -> None:
+                        with busy(undo_btn):
+                            await asyncio.to_thread(controller.undo, batch_id)
                         dialog.close()
                         refresh_all()
-                    ui.button("Undo", on_click=_undo).props("flat")
+                    undo_btn = ui.button("Undo").props("flat")
+                    undo_btn.on_click(single_flight(_undo))
 
                     def _done() -> None:
                         dialog.close()
