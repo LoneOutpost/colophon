@@ -103,11 +103,11 @@ ui.run_with(app, storage_secret="test")
 with TestClient(app) as client:
     for path in sys.argv[2:]:
         head = client.get(path).raise_for_status().text.split("</head>")[0]
-        print(path, "/assets/dialog_escape.js" in head)
+        print(path, all(f"/assets/{s}.js" in head for s in ("dialog_escape", "list_focus")))
 """
 
 
-def test_every_page_loads_the_escape_handler(tmp_path):
+def test_every_page_loads_the_shared_scripts(tmp_path):
     # A script tag added after the browser connects never runs, so the tag has to be in this HTML.
     result = subprocess.run([sys.executable, "-c", _FETCH_PAGES, str(tmp_path), *_PAGES],
                             capture_output=True, text=True, timeout=60, cwd=tmp_path)
@@ -124,8 +124,9 @@ def test_every_dialog_is_built_by_modal():
     assert len(uses) == 1 and uses[0].startswith("dialogs.py:"), uses
 
 
-def test_the_handler_is_shipped():
-    assert (Path(colophon.ui.__file__).parent / "assets" / "dialog_escape.js").is_file()
+def test_the_scripts_are_shipped():
+    assets = Path(colophon.ui.__file__).parent / "assets"
+    assert (assets / "dialog_escape.js").is_file() and (assets / "list_focus.js").is_file()
 
 
 async def test_matches_waiting_to_be_applied_hold_the_dialog_open(loop_registered):  # noqa: F811

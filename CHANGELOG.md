@@ -39,6 +39,11 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and screen-reader users can reach them. Opened copies show their folders and
   opened parts show their files, so two rows with the same title can be told apart.
 - Each book under "Check audio quality" says what differs between its files.
+- Moving through the Books list with J, K or the arrow keys moves the browser's own
+  focus, so screen readers announce each book. Tab reaches book titles too, and
+  focus stays in place when an action such as "Keep both" updates the list.
+- Selecting a book with Space no longer scrolls the list back to the top, and
+  pressing Enter or Space on a Queue heading no longer also acts on a book.
 - Escape closes a dialog when nothing in it has changed. It stays open when
   there are edits, a running job, or results that have not been applied.
 - The Queue groups loose chapter files by folder, and lists a book with a wrong

@@ -178,7 +178,7 @@ _SORT_OPTIONS = {"title": "Title A-Z", "conf_asc": "Worst first", "conf_desc": "
 
 # Status-bar state badges: (BookState value, short label, color). Shown only when count > 0.
 _STATUS_BADGES = [
-    ("detected", "Detected", "grey-6"),
+    ("detected", "Detected", "grey-7"),
     ("identified", "Identified", "grey-7"),
     ("needs_review", "Unsure", "warning"),
     ("ready", "Ready", "positive"),
@@ -1778,6 +1778,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         # toggles selection; clicking the title section opens the detail view.
         # Rows are keyboard-navigable; the focused row is tinted.
         item = ui.item().classes("book-row")
+        item.props["data-row"] = book.id
         row_elements.setdefault(book.id, []).append(item)
         if book.id == focus["id"]:
             item.classes("book-row-focused")
@@ -1797,9 +1798,14 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 # pane width the title collapsed to 0px while "9h 34m" wrapped over two lines: every
                 # row showed its bitrate and not its name.
                 with ui.row().classes("items-center w-full q-gutter-xs book-row-line1"):
+                    # A link, because Enter opens the book and Space selects it. Its click reaches the
+                    # section. Focus moved by list_focus.js is already known here, so it is not sent.
                     ui.label(book.title or "(untitled)").classes(
                         "colophon-book-title col ellipsis"
-                    ).tooltip(book.title or "(untitled)")
+                    ).props("role=link tabindex=0 data-book-title").tooltip(
+                        book.title or "(untitled)"
+                    ).on("focus", lambda bid=book.id: _mark_focus(bid),
+                         js_handler="(e) => { if (!window.colophonMovingFocus) emit(); }")
                     _cval, _ccolor, _ctip = identity_badge(book)
                     ui.badge(_cval).props(f"color={_ccolor}").tooltip(_ctip)
                     _state_badge(book)
@@ -1923,6 +1929,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     def refresh_list() -> None:
         with span("list render"):
             _refresh_list()
+        with list_container:   # the control that asked for this may have been in the old list
+            ui.run_javascript("window.colophonRestoreFocus?.()")
 
     def _refresh_list() -> None:
         list_container.clear()
@@ -2085,7 +2093,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         icon, color = _QUEUE_ICON[group.kind]
         # The expansion is only the header. Its buttons and rows sit beside it, because the header is
         # itself a button and a screen reader cannot reach buttons inside one.
-        with ui.element("div").classes("w-full colophon-queue-group").props("role=listitem"):
+        with ui.element("div").classes("w-full colophon-queue-group").props("role=listitem") as box:
+            box.props["data-row"] = repr(key)
             exp = ui.expansion(value=is_open).classes("w-full")
             with exp.add_slot("header"):
                 ui.icon(icon, color=color, size="1.25rem")
@@ -2121,22 +2130,21 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         exp.on_value_change(_toggled)
 
     # --- keyboard navigation ---
-    def _set_focus(book_id: str) -> None:
-        """Focus a book row: tint it, open it in Details, and scroll it into view."""
-        _ensure_rendered(book_id)
+    def _mark_focus(book_id: str) -> None:
+        """Tint a book's row as the one the list shortcuts act on."""
         old = focus["id"]
         focus["id"] = book_id
         for item in row_elements.get(old, []) if old else []:
             item.classes(remove="book-row-focused")
-        copies = row_elements.get(book_id, [])
-        for item in copies:
+        for item in row_elements.get(book_id, []):
             item.classes(add="book-row-focused")
-        if copies:
-            # Every copy is asked; one inside a closed Queue group is hidden and does not scroll.
-            ids = ",".join(str(item.id) for item in copies)
-            ui.run_javascript(
-                f'[{ids}].forEach(i => getElement(i).$el.scrollIntoView({{block:"nearest"}}))'
-            )
+
+    def _set_focus(book_id: str) -> None:
+        """Move to a book row: tint it, give it the browser's focus, scroll it into view, and open the
+        book in Details."""
+        _ensure_rendered(book_id)
+        _mark_focus(book_id)
+        ui.run_javascript(f"window.colophonFocusRow?.({json.dumps(book_id)})")
         # Not `_open_book`: in a narrow window that would swap the list for Details on every j or k.
         # A click and Enter do that.
         _render_pane(detail_pane.open(book_id))
@@ -2165,13 +2173,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         book_id = focus["id"]
         if not book_id:
             return
-        if book_id in selected_ids:
-            selected_ids.discard(book_id)
-        else:
-            selected_ids.add(book_id)
-        repaint(list=True, nav=True, status=True)
-        _update_count()
-        _after_select()   # the pane follows the selection, exactly as the row checkbox does
+        _toggle_book(book_id, book_id not in selected_ids)
 
     def _on_key(e) -> None:
         # NiceGUI's `ignore` list keeps these keys from firing while a text
@@ -3221,6 +3223,11 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         " if (e.ctrlKey || e.metaKey || e.key === 'Tab' || e.key === 'Escape') return;"
         " var el=document.activeElement; var role=el && el.getAttribute && el.getAttribute('role');"
         " if (role && owns.indexOf(role) >= 0) e.stopPropagation();"
+        # These own only the keys that press them, so j and k still work from a Queue heading. A book's
+        # title is left out: its keys are the list shortcuts.
+        " else if ((e.key === 'Enter' || e.key === ' ') && el && el.matches("
+        "'a, [role=button], [role=link], .q-item--clickable') && !el.matches('[data-book-title]'))"
+        " e.stopPropagation();"
         "});});"
         "window.__colophon_dirty = false;"
         "window.addEventListener('beforeunload', function(e){"
@@ -3339,7 +3346,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             ui.element("div").props("id=colophon-books tabindex=-1")
             list_scroll = ui.scroll_area(on_scroll=_on_list_scroll).classes("col")
             with list_scroll:
-                list_container = ui.column().classes("w-full gap-0")
+                list_container = ui.column().classes("w-full gap-0").props("data-book-list")
         ui.element("div").classes("colophon-resizer").tooltip("Drag to resize")
         with ui.card().classes("col column colophon-pane-detail"):
             heading("Details", 2).classes("text-subtitle1")

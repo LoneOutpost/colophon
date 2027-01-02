@@ -161,6 +161,11 @@ body.body--dark { color: #ece4d8; }
   background: var(--colophon-sel);
   box-shadow: inset 0 0 0 1px var(--colophon-ring);
 }
+/* The focus outline goes around the row, where it is easier to see than around a short title. */
+.book-row:has(.colophon-book-title:focus-visible) {
+  outline: 2px solid var(--colophon-accent); outline-offset: -2px;
+}
+.book-row .colophon-book-title:focus { outline: none; }
 /* Zebra rows: a faint neutral stripe on even children so a wide row's leading control
    reads straight across to its name. Hover (terracotta) still shows on top. */
 .colophon-zebra > *:nth-child(even) { background: var(--colophon-zebra); }
