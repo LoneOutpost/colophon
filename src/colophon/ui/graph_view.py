@@ -22,6 +22,7 @@ from colophon.core.view_state import view_to_snapshot
 from colophon.ui.chrome import (
     body_column,
     empty_state,
+    help_button,
     name_control,
     page_header,
     page_toolbar,
@@ -145,23 +146,27 @@ def _folder_name(row: FolderRow) -> str:
                                   "needs review" if row.needs_review else "")))
 
 
-def _folder_facts(row: FolderRow) -> None:
+def _folder_facts(row: FolderRow) -> ui.row:
     """What a folder is: review dot, name, classification badges, book count and shape marker. No
     controls, because a folder with sub-folders shows this inside a button."""
-    with ui.row().classes("items-center q-gutter-xs no-wrap"):
+    with ui.row().classes("items-center gap-4 no-wrap") as facts:
         if row.needs_review:
             ui.icon("fiber_manual_record", size="0.6rem", color="warning").tooltip(
-                "Needs review — unclassified or an unconfirmed guess")
+                "Needs review: unclassified or an unconfirmed guess")
         ui.icon("folder", color="amber-7")
-        lbl = ui.label(row.label)
-        if row.tooltip:
-            lbl.tooltip(row.tooltip)
-        for b in row.badges:
-            ui.badge(b).props("outline").classes("colophon-chip").tooltip(_CLASSIFICATION_BADGE_TIP)
-        if row.book_count:
-            ui.label(_book_count(row)).classes("colophon-muted text-caption")
-        if marker := _folder_marker(row):
-            ui.badge(marker).props("color=grey-7 outline").classes("colophon-chip")
+        # These wrap in a narrow window, where they would otherwise run under the buttons.
+        with ui.row().classes("col items-center gap-x-4 gap-y-1"):
+            lbl = ui.label(row.label)
+            if row.tooltip:
+                lbl.tooltip(row.tooltip)
+            for b in row.badges:
+                ui.badge(b).props("outline multi-line").classes("colophon-chip").tooltip(
+                    _CLASSIFICATION_BADGE_TIP)
+            if row.book_count:
+                ui.label(_book_count(row)).classes("colophon-muted text-caption")
+            if marker := _folder_marker(row):
+                ui.badge(marker).props("color=grey-7 outline").classes("colophon-chip")
+    return facts
 
 
 def _folder_actions(row: FolderRow, *, on_classify, on_combine, on_attention) -> None:
@@ -185,8 +190,9 @@ def _render_folder(row: FolderRow, *, on_classify, on_combine, on_attention) -> 
     materialize only on first open, so the DOM stays proportional to what's expanded."""
     actions = {"on_classify": on_classify, "on_combine": on_combine, "on_attention": on_attention}
     if not row.children:
-        with ui.row().classes("items-center no-wrap w-full q-pl-lg"):
-            _folder_facts(row)
+        # Padded and stretched like an expansion's header, so that names and buttons line up.
+        with ui.row().classes("items-center no-wrap w-full q-pl-md colophon-tree-folder"):
+            _folder_facts(row).classes("col")
             _folder_actions(row, **actions)
         return
     # The expansion is only the header. Its buttons and sub-folders sit beside it, because the header
@@ -290,10 +296,8 @@ def render_classic_tree(controller: AppController, focal: str | None = None) -> 
             ).props("dense outlined").classes("col")
             fresh_switch = ui.switch("From scratch").props("dense")
             fresh_switch.tooltip("Ignore saved book data and build only from the files on disk.")
-            help_btn = ui.button(icon="help_outline").props(
-                'flat dense round aria-label="What the badges mean"'
-            ).classes("colophon-muted")
-            help_btn.tooltip(_LEGEND)
+            with help_button("What the badges mean"):
+                ui.label(_LEGEND)
             rebuild_btn = ui.button("Rebuild", icon="refresh").props("flat no-caps")
         with ui.row().classes("items-center q-gutter-sm w-full no-wrap"):
             kind_filter = ui.select(
