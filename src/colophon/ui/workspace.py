@@ -1900,9 +1900,9 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             )).props("outline dense no-caps"),
             f"Find another edition of {book.title}")
         name_control(
-            ui.button("Keep this edition", icon="done", on_click=lambda: _keep_edition(book)).props(
+            ui.button("Keep edition", icon="done", on_click=lambda: _keep_edition(book)).props(
                 "flat dense no-caps"),
-            f"Keep this edition for {book.title}")
+            f"Keep edition for {book.title}")
 
     def _edition_lookup() -> None:
         """Offer to ask for the lengths not known yet. Asking sends IDs out, so it waits for a click."""

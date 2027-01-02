@@ -1,6 +1,9 @@
 """The Library's Check edition list: looking up lengths, what a row says, and its two answers."""
 
+import asyncio
+
 from nicegui import Client, ui
+from nicegui.events import GenericEventArguments, handle_event
 from nicegui.page import page
 
 from colophon.adapters.config import Config
@@ -8,6 +11,7 @@ from colophon.app_context import AppContext
 from colophon.controller import AppController
 from colophon.core.editions import ListedEdition
 from colophon.core.models import BookState, BookUnit, SourceFile
+from colophon.core.sources import SourceResult
 from colophon.ui.dialogs import compare_dialog
 from tests.test_controller_editions import _Audible
 from tests.ui.test_workspace_queue import _click_button, _queue_scope
@@ -41,8 +45,8 @@ async def test_a_row_says_how_far_off_it_is_and_can_be_kept(loop_registered, tmp
     workspace = await _render(ctrl, restored=_queue_scope("check_edition"), monkeypatch=monkeypatch)
     assert "Check edition (1)" in _nav(workspace)
     assert "Files are 7h 14m, listed edition is 8h 14m, read by Alex Kingston" in workspace.labels()
-    keep = _button(workspace, "Keep this edition")
-    assert keep.props["aria-label"] == "Keep this edition for Moonraker"
+    keep = _button(workspace, "Keep edition")
+    assert keep.props["aria-label"] == "Keep edition for Moonraker"
     _click_button(workspace, keep)
     await workspace.settle()
     assert ctrl.books_to_check_edition() == []
@@ -57,7 +61,7 @@ async def test_the_answers_are_part_of_the_books_row(loop_registered, tmp_path, 
     workspace = await _render(ctrl, restored=_queue_scope("check_edition"), monkeypatch=monkeypatch)
     row = next(e for e in workspace._of("Item") if "data-row" in e._props)
     buttons = [d.text for d in row.descendants() if type(d).__name__ == "Button"]
-    assert buttons == ["Find another edition", "Keep this edition"]
+    assert buttons == ["Find another edition", "Keep edition"]
     opens_book = next(d for d in row.descendants() if "data-opens-book" in d._props)
     assert not [d for d in opens_book.descendants() if type(d).__name__ == "Button"]
     ctx.close()
@@ -88,4 +92,29 @@ async def test_looking_for_another_edition_searches_without_the_current_id(loop_
                            refresh_list=lambda: None, other_editions=other)
         fields = {e.props["label"]: e.value for e in client.elements.values() if isinstance(e, ui.input)}
         assert (fields["Title"], fields["ASIN"]) == ("Moonraker", expected)
+    ctx.close()
+
+
+async def test_the_search_shows_only_other_editions(loop_registered, tmp_path):  # noqa: F811
+    ctx, ctrl = _library(tmp_path)
+
+    async def search(*_args, **_kw):
+        return [SourceResult(provider="audnexus", title=t, authors=[a], asin=i) for t, a, i in (
+            ("Moonrise", "Erin Hunter", "W1"), ("Moonraker", "Ian Fleming", "B1"))]
+
+    ctrl.search_matches = search
+    client = Client(page("/"))
+    with client:
+        compare_dialog(ctrl, ctx.books.list_all()[0], show_detail=lambda _id: None,
+                       refresh_list=lambda: None, other_editions=True)
+    button = next(e for e in client.elements.values() if isinstance(e, ui.button) and e.text == "Search")
+    listener = next(v for v in button._event_listeners.values() if v.type == "click")
+    handle_event(listener.handler, GenericEventArguments(sender=button, client=client, args={}))
+    for _ in range(20):
+        await asyncio.sleep(0.02)
+        texts = [e.text for e in client.elements.values() if isinstance(e, ui.label)]
+        if any("No other edition" in t for t in texts):
+            break
+    assert any("No other edition of this book was found" in t for t in texts)
+    assert "Moonrise" not in str([getattr(e, "text", "") for e in client.elements.values()])
     ctx.close()

@@ -10,10 +10,14 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping
 
 from colophon.core.duplicates import format_length
+from colophon.core.match import clean_match_title, title_author_score
 from colophon.core.models import BookUnit, FindingCode, _Base, active_findings
+from colophon.core.sources import SourceResult
 
 # Measured on a real library: editions that match are within 2%, and a few percent is trimmed credits.
 _LIMIT = 0.05
+# Title and author agreement (0 to 1) for a search result to be the same book.
+_SAME_BOOK = 0.9
 
 
 class ListedEdition(_Base):
@@ -58,6 +62,15 @@ def edition_note(book: BookUnit, edition: ListedEdition) -> str:
     note = (f"Files are {format_length(book.duration_ms)}, "
             f"listed edition is {format_length(edition.runtime_ms or 0)}")
     return f"{note}, read by {', '.join(edition.narrators)}" if edition.narrators else note
+
+
+def other_editions(book: BookUnit, results: Iterable[SourceResult]) -> list[SourceResult]:
+    """The results that are this book under another ID. A catalog search by title also returns box
+    sets, books about the author and unrelated near-spellings, and they can sort first by length."""
+    return [r for r in results
+            if r.asin != book.asin and title_author_score(
+                clean_match_title(book.title), book.authors, clean_match_title(r.title), r.authors
+            ) >= _SAME_BOOK]
 
 
 def ids_to_look_up(books: Iterable[BookUnit], listed: Mapping[str, ListedEdition]) -> list[str]:

@@ -189,7 +189,7 @@ body.body--dark { color: #ece4d8; }
 /* Buttons that answer the row's question go under its text, inside the row. */
 .book-row-wrap { flex-wrap: wrap; }
 .book-row-wrap > .q-item__section--main { flex-basis: 60%; }
-.book-row-actions { flex: 1 0 100%; gap: 4px; padding-top: 4px; padding-left: 47px; }
+.book-row-actions { flex: 1 0 100%; gap: 4px; padding-top: 4px; padding-left: 95px; }
 .book-row-actions .q-btn { padding: 2px 8px; }
 @media (max-width: 599px) { .book-row-actions { padding-left: 0; } }
 /* A queue group header: one cause, not one book. Same rhythm as a book row, no card chrome; its
