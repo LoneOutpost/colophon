@@ -21,8 +21,11 @@ logger = logging.getLogger(__name__)
 # Live encode progress rides the always-on `colophon.progress` logger (same channel as `step`).
 progress_logger = logging.getLogger("colophon.progress")
 
-# Output duration must be within this tolerance of the summed inputs to verify.
+# How far the output's length may be from the summed inputs and still verify. Joining files loses
+# about 0.04 s of padding per file, so the allowance grows with the file count. It must not grow with
+# the book's length: a percentage of a long book is long enough to hide a missing chapter.
 _TOLERANCE_S = 2.0
+_TOLERANCE_PER_FILE_S = 0.1
 # Log an encode-progress line each time completion advances by this many percent.
 _PCT_STEP = 5
 
@@ -33,6 +36,11 @@ class EncodeResult(_Base):
     verified: bool = False
     deleted_sources: bool = False
     error: str | None = None
+
+
+def length_matches(expected_s: float, actual_s: float, *, files: int) -> bool:
+    """Whether an encode of `files` inputs is as long as they are together."""
+    return abs(actual_s - expected_s) <= _TOLERANCE_S + _TOLERANCE_PER_FILE_S * files
 
 
 def _choose_codec(book: BookUnit) -> str:
@@ -69,6 +77,11 @@ def encode_book(
     """
     if not book.source_files:
         return EncodeResult(book_id=book.id, error="no source files")
+    # A file with no length adds nothing to the expected total, so losing it would go unnoticed.
+    if unreadable := [sf.path.name for sf in book.source_files if sf.duration_seconds <= 0]:
+        return EncodeResult(
+            book_id=book.id, error=f"can't read the length of: {', '.join(unreadable)}"
+        )
 
     inputs = [sf.path for sf in book.source_files]
     expected_s = sum(sf.duration_seconds for sf in book.source_files)
@@ -110,7 +123,7 @@ def encode_book(
         meta_path.unlink(missing_ok=True)
     progress_logger.info(f"encode {label!r}: done in {perf_counter() - t0:.0f}s")
 
-    verified = abs(actual_s - expected_s) <= max(_TOLERANCE_S, 0.05 * expected_s)
+    verified = length_matches(expected_s, actual_s, files=len(inputs))
     if not verified:
         output_path.unlink(missing_ok=True)
         return EncodeResult(

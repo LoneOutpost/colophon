@@ -1,7 +1,9 @@
 from pathlib import Path
 
+import pytest
+
 from colophon.core.models import BookUnit, SourceFile
-from colophon.services.encode import EncodeResult, encode_book
+from colophon.services.encode import EncodeResult, encode_book, length_matches
 
 
 def _book_from(paths_durations: list[tuple[Path, float]]) -> BookUnit:
@@ -110,3 +112,34 @@ def test_encode_book_reports_progress(make_audio, tmp_path):
     assert result.verified is True
     assert fracs, "expected progress callbacks during the encode"
     assert all(0.0 <= f <= 1.0 for f in fracs)
+
+
+@pytest.mark.parametrize("files,expected_s,actual_s,ok", [
+    (1, 149_400.0, 149_399.0, True),
+    (100, 149_400.0, 149_396.0, True),      # normal drift, about 0.04 s lost per joined file
+    (100, 149_400.0, 149_100.0, False),     # a five minute chapter missing from 41h 30m
+    (30, 36_000.0, 35_100.0, False),        # 2.5% short, which used to pass
+    (1, 60.0, 70.0, False),
+])
+def test_length_check_allows_joining_drift_but_not_a_missing_chapter(files, expected_s, actual_s, ok):
+    assert length_matches(expected_s, actual_s, files=files) is ok
+
+
+def test_a_short_encode_keeps_the_originals(make_audio, tmp_path, monkeypatch):
+    srcs = [make_audio(tmp_path / "src" / f"{n}.mp3", seconds=1.0) for n in range(2)]
+    book = _book_from([(s, 300.0) for s in srcs])
+    # 600 s expected, 580 s encoded: 3.3% short.
+    monkeypatch.setattr("colophon.services.encode.probe_duration_seconds", lambda p: 580.0)
+    out = tmp_path / "out" / "b.m4b"
+    r = encode_book(book, out, bitrate="64k", delete_sources=True, confirm_delete=True)
+    assert not r.verified and not r.deleted_sources
+    assert all(s.exists() for s in srcs) and not out.exists()
+
+
+def test_a_source_with_no_readable_length_stops_the_encode(make_audio, tmp_path):
+    good = make_audio(tmp_path / "src" / "01.mp3", seconds=1.0)
+    bad = make_audio(tmp_path / "src" / "02.mp3", seconds=1.0)
+    book = _book_from([(good, 1.0), (bad, 0.0)])
+    r = encode_book(book, tmp_path / "out" / "b.m4b", bitrate="64k", delete_sources=True, confirm_delete=True)
+    assert not r.verified and "02.mp3" in (r.error or "")
+    assert good.exists() and bad.exists()
