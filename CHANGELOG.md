@@ -59,6 +59,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   page.
 - Correcting a matched title or author by hand no longer lowers the identity
   score.
+- An encoded book must match the length of its source files to within 2 seconds plus
+  a tenth of a second per file before the originals can be deleted. The limit was 5%,
+  about two hours of a 41-hour book. A book with a file whose length can't be read is
+  not encoded.
 - Match scoring no longer treats a different volume of a series as agreement, so
   "Book 1" is not matched to "Book 2" when a preferred source only has the latter.
 - Match scoring recognizes the same book written differently: "Stand, The",
