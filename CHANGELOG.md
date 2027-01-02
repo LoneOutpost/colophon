@@ -27,6 +27,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   another edition or kept. Lengths are looked up on Audnexus when you ask for them.
 - A title that starts with a ripper's file code is flagged when the folder has the
   clean title.
+- The Manage page lists author, narrator and series names that are probably one name
+  written two ways. Each pair can be merged into either name or kept separate, and
+  a series merge says first if two books would end up with the same number.
 
 ### Changed
 
