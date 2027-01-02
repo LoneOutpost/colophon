@@ -137,6 +137,19 @@ async def test_focus_moves_to_the_next_suggestion(loop_registered, controller, m
     assert f"getHtmlElement({other.id})" in ran[-1]
 
 
+async def test_focus_moves_on_after_a_merge(loop_registered, controller, monkeypatch):  # noqa: F811
+    ran: list[str] = []
+    monkeypatch.setattr(Client, "run_javascript", lambda _self, code, **_kw: ran.append(code))
+    shown = _page(controller, "author")
+    shown.press(shown.named("Merge Alan Furst and Furst, Alan"))
+    await shown.settle()
+    ran.clear()
+    shown.press([b for b in shown._of("Button") if b.text == "Merge"][-1])
+    await shown.settle()
+    other = next(b for b in shown._of("Button") if b.text == "1 in Series")
+    assert f"getHtmlElement({other.id})" in ran[-1]
+
+
 async def test_another_target_can_be_chosen(loop_registered, controller):  # noqa: F811
     shown = _page(controller, "author")
     shown.press(shown.named("Merge Alan Furst and Furst, Alan"))
@@ -145,6 +158,16 @@ async def test_another_target_can_be_chosen(loop_registered, controller):  # noq
     shown.press([b for b in shown._of("Button") if b.text == "Merge"][-1])
     await shown.settle()
     assert _authors(controller) == {"Furst, Alan", "Vince Flynn"}
+
+
+async def test_a_long_list_of_names_scrolls_by_itself(loop_registered, controller):  # noqa: F811
+    # With 80 names selected, Cancel and Merge were thousands of pixels down.
+    shown = _page(controller, "author")
+    shown.press(shown.named("Merge Alan Furst and Furst, Alan"))
+    await shown.settle()
+    names = shown.named("Use Furst, Alan").parent_slot.parent
+    assert "colophon-merge-names" in names._classes
+    assert "Merge" not in [getattr(e, "text", "") for e in names.descendants()]
 
 
 async def test_books_that_would_share_a_number_are_named_in_the_list_and_before_the_merge(

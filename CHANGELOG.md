@@ -61,6 +61,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Notification messages meet the 4.5:1 text contrast requirement. The orange and
+  blue ones were hard to read.
+- Merging many names at once on the Manage page keeps the Merge and Cancel buttons
+  in view. The names scroll in their own area.
 - Removing an author that only the matched source lists keeps the other authors
   separate. With two or more left, they were saved as one name.
 - Status badges, tabs, captions and destructive buttons meet the 4.5:1 text

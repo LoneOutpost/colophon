@@ -468,7 +468,7 @@ def render_manage(controller: AppController, initial_kind: str | None = None,
             ui.label(f"Merge {len(sources)} {kind} entries").classes("text-subtitle1")
             # A text box, not a select: a select dropped a typed name unless Enter was pressed first.
             target_in = ui.input("Merge into", value=target).props("dense").classes("w-full")
-            with ui.row().classes("items-center gap-1 w-full"):
+            with ui.row().classes("items-center gap-1 w-full colophon-merge-names"):
                 ui.label("Use:").classes("text-caption colophon-muted")
                 for name in sources:
                     name_control(

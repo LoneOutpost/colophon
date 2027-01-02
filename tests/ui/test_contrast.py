@@ -2,10 +2,12 @@
 ui/theme.py uses, so a future token edit that regresses a ratio fails CI."""
 
 from colophon.ui.theme import (
+    _CSS,
     ACCENT_DARK,
     ACCENT_LIGHT,
     BORDER_DARK,
     BORDER_LIGHT,
+    INFO,
     MUTED_DARK,
     MUTED_LIGHT,
     NEGATIVE,
@@ -40,6 +42,12 @@ def _ratio(a: str, b: str) -> float:
 def test_status_badge_fills_pass_white_text():
     for fill in (POSITIVE, WARNING, NEGATIVE):
         assert _ratio(WHITE, fill) >= 4.5, f"{fill} fails white-text AA"
+
+
+def test_notifications_are_white_text_on_a_dark_enough_fill():
+    assert _ratio(WHITE, INFO) >= 4.5
+    # Quasar gives the warning one dark text, which does not pass on this fill.
+    assert ".q-notification.bg-warning { --q-dark: #fff; }" in _CSS
 
 
 def test_light_accent_passes_as_fill_and_as_text():

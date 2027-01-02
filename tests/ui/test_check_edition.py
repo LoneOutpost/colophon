@@ -32,6 +32,18 @@ def _library(tmp_path, *, known=True):
     return ctx, AppController(ctx)
 
 
+def _add_books(ctx, tmp_path, count):
+    first = ctx.books.list_all()[0]
+    for n in range(count):
+        book = first.model_copy(deep=True)
+        book.id, book.title, book.source_folder = f"more-{n}", f"More {n:03}", tmp_path / "ingest" / f"m{n}"
+        ctx.books.upsert(book)
+
+
+def _rows(workspace):
+    return [e for e in workspace._of("Item") if "data-row" in e._props]
+
+
 def _nav(workspace):
     return [e.text for e in workspace._of("ItemLabel")]
 
@@ -71,28 +83,40 @@ async def test_keeping_an_edition_leaves_the_list_where_it_was(loop_registered, 
     # Going back to the top hid the book that had just been given focus, and drawing only the first
     # page again moved focus to the last book on it.
     ctx, ctrl = _library(tmp_path)
-    first = ctx.books.list_all()[0]
-    for n in range(69):
-        book = first.model_copy(deep=True)
-        book.id, book.title, book.source_folder = f"more-{n}", f"More {n:02}", tmp_path / "ingest" / f"m{n}"
-        ctx.books.upsert(book)
+    _add_books(ctx, tmp_path, 69)
     workspace = await _render(ctrl, restored=_queue_scope("check_edition"), monkeypatch=monkeypatch)
     for _ in range(55):
         workspace.focus_next_row()
     await workspace.settle()
 
-    def rows():
-        return [e for e in workspace._of("Item") if "data-row" in e._props]
-
-    assert len(rows()) == 70
+    assert len(_rows(workspace)) == 70
     scrolled = []
     monkeypatch.setattr(ui.scroll_area, "scroll_to", lambda self, **kw: scrolled.append(kw))
     _click_button(workspace, [b for b in workspace._of("Button") if b.text == "Keep edition"][54])
     await workspace.settle()
-    assert (len(rows()), scrolled) == (69, [])
+    assert (len(_rows(workspace)), scrolled) == (69, [])
     workspace.choose_nav("All books")          # another list still starts at its top, one page long
     await workspace.settle()
-    assert (len(rows()), scrolled) == (50, [{"percent": 0.0}])
+    assert (len(_rows(workspace)), scrolled) == (50, [{"percent": 0.0}])
+    ctx.close()
+
+
+async def test_an_action_after_a_long_scroll_redraws_a_limited_number_of_rows(
+    loop_registered, tmp_path, monkeypatch,  # noqa: F811
+):
+    # Redrawing everything took over five seconds at 1,300 rows, close to where the page is dropped.
+    monkeypatch.setattr("colophon.ui.workspace._KEEP_ROWS", 60)
+    ctx, ctrl = _library(tmp_path)
+    _add_books(ctx, tmp_path, 119)
+    workspace = await _render(ctrl, restored=_queue_scope("check_edition"), monkeypatch=monkeypatch)
+    for _ in range(105):
+        workspace.focus_next_row()
+    await workspace.settle()
+    assert len(_rows(workspace)) == 120
+    _click_button(workspace, _button(workspace, "Keep edition"))
+    await workspace.settle()
+    assert len(_rows(workspace)) == 60
+    assert "Showing 60 of 119; scroll for more" in workspace.labels()
     ctx.close()
 
 
