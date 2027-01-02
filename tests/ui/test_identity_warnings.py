@@ -11,6 +11,7 @@ from nicegui.page import page
 from colophon.adapters.config import Config
 from colophon.app_context import AppContext
 from colophon.controller import AppController
+from colophon.core.attention import attention_items
 from colophon.core.guidance import FixAction
 from colophon.core.identity_doubts import refresh_identity_doubts
 from colophon.core.models import (
@@ -19,9 +20,12 @@ from colophon.core.models import (
     Finding,
     FindingCode,
     FindingSeverity,
+    Phase,
+    PhaseState,
     SourceFile,
 )
-from colophon.ui.attention import action_button
+from colophon.core.phases import mark
+from colophon.ui.attention import _fix_label, action_button
 from tests.ui.test_workspace_selection import _render, loop_registered  # noqa: F401
 
 
@@ -129,3 +133,39 @@ def test_the_delete_button_says_whether_files_will_go(missing, label):
         action_button(FixAction.DELETE, SimpleNamespace(**dict.fromkeys(
             ("reprobe", "organize", "files", "matches", "delete", "fix_extension"))), book)
     assert [e.text for e in client.elements.values() if type(e).__name__ == "Button"] == [label]
+
+
+async def test_the_bottom_bar_counts_follow_a_saved_title_and_its_undo(loop_registered, make_book):  # noqa: F811
+    controller, make = make_book
+    book = _cut_title(make)
+    for phase in (Phase.SEARCH, Phase.CATEGORIZE, Phase.IDENTIFY):
+        mark(book, phase, PhaseState.FRESH)
+    controller.ctx.books.upsert(book)
+    controller.recompute_all_identity(force=True)
+    workspace = await _render(controller, open_book_id=book.id)
+
+    def counts() -> list[str]:
+        return [e.text for e in workspace._client.elements.values()
+                if type(e).__name__ == "Badge" and e.text.startswith(("Unsure ", "Identified "))]
+
+    assert counts() == ["Unsure 1"]
+    [title] = [e for e in workspace._client.elements.values()
+               if type(e).__name__ == "Input" and e.value == "Twenty Thousand Lea"]
+    title.set_value("Twenty Thousand Leagues Under the Sea")
+    workspace.click("Save")
+    await workspace.settle()
+    assert counts() == ["Identified 1"]
+
+    workspace.click("Undo")
+    await workspace.settle()
+    assert controller.get_book(book.id).title == "Twenty Thousand Lea"
+    assert counts() == ["Unsure 1"]
+
+
+def test_a_title_that_only_loses_its_cut_end_is_not_called_the_folders(make_book):
+    _, make = make_book
+    book = make("Jasper Fforde.-.Song of the QuarkBeast", "The Song of the Quarkbeast (Un",
+                ["Jasper Fforde"], artist="Jasper Fforde", prov={"title": "tag"})
+    [finding] = book.findings
+    [item] = attention_items(book, [finding])
+    assert _fix_label(item, book) == 'Use title "The Song of the Quarkbeast"'

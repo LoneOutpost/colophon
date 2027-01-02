@@ -72,7 +72,8 @@ def headline(item: AttentionItem, book: BookUnit, source_label: Callable[[str], 
 
 def _fix_label(item: AttentionItem, book: BookUnit) -> str:
     if item.code is FindingCode.SUSPECT_TITLE:
-        return f'Use folder title "{item.suggested}"'
+        own = (book.title or "").startswith(item.suggested or "")   # its own title, minus a cut end
+        return f'Use {"" if own else "folder "}title "{item.suggested}"'
     if item.code is FindingCode.UNBACKED_AUTHOR:
         extra = _extra_authors(item, book)
         return f"Remove {' and '.join(extra)}" if len(extra) <= 2 else f"Remove {len(extra)} authors"

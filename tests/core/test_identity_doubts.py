@@ -90,7 +90,12 @@ def test_a_title_missing_its_start_offers_the_folders_full_title():
     ("rides a Dread Legion", ("Raymond Feist",), "Raymond Feist.-.Rides a Dread Legion", None,
      "Rides a Dread Legion"),
     ("The Song of the Quarkbeast (Un", ("Jasper Fforde",), "Jasper Fforde.-.Song of the QuarkBeast",
-     None, "Song of the QuarkBeast"),
+     None, "The Song of the Quarkbeast"),                  # the title itself, without the cut part
+    # The folder has the article the title lacks, or a different ending, so it is the better one.
+    ("Song of the Quarkbeast (Un", ("Jasper Fforde",), "Jasper Fforde.-.The Song of the Quarkbeast",
+     None, "The Song of the Quarkbeast"),
+    ("The Song of the Quarkbeast (Un", ("Jasper Fforde",), "Jasper Fforde.-.Song of the Dragonslayer",
+     None, "Song of the Dragonslayer"),
     ("Fanny Flagg", ("Fannie Flagg",), "Fannie Flagg.-.Fried Green Tomatoes", None,
      "Fried Green Tomatoes"),
     # The folder spells the author without the middle initial, which is not a second title.

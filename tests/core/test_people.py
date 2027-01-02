@@ -1,4 +1,4 @@
-from colophon.core.people import split_people
+from colophon.core.people import people_disagree, split_people
 
 
 def test_splits_multiple_full_names_on_comma():
@@ -107,3 +107,29 @@ def test_names_agree_across_format_initials_and_co_authors():
     assert not names_disagree("Clarke, Baxter", "Clarke and Baxter")
     assert not names_disagree("Neal Stephenson", "Neal Stephenson")
     assert not names_disagree("Neal Stephenson", "")   # no elected value, nothing to disagree with
+
+
+def test_a_narrator_credit_is_not_part_of_the_author():
+    assert split_people("Linda Fairstein--Narr: Allison Janney") == ["Linda Fairstein"]
+    assert split_people("Lee Smith -- Narrated by A. Reader & B. Reader") == ["Lee Smith"]
+
+
+def test_a_narrator_credit_alone_is_kept():
+    assert split_people("--Narr: Allison Janney") == ["--Narr: Allison Janney"]
+
+
+def test_people_disagree_only_when_each_side_names_someone_the_other_does_not():
+    assert people_disagree("Some Narrator", "Isaac Asimov")
+    assert not people_disagree("Linda Fairstein--Narr: Allison Janney", "Linda Fairstein")
+    assert not people_disagree("Anne McCaffrey & Elizabeth Scarborough", "Anne McCaffrey")
+    assert not people_disagree("", "Isaac Asimov")
+
+
+def test_a_co_author_after_a_narrator_credit_is_kept():
+    assert split_people("Lee Smith--Narr: Linda Stephens; John Roe") == ["Lee Smith", "John Roe"]
+    assert split_people("Lee Smith--Narr: Linda Stephens, John Roe", separators=[","]) == [
+        "Lee Smith", "John Roe"]
+
+
+def test_a_narrator_credit_in_its_own_entry_is_not_a_person():
+    assert split_people("Lee Smith; --Narr: Linda Stephens") == ["Lee Smith"]

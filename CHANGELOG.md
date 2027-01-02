@@ -61,6 +61,16 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Saving a book in Details updates the counts in the bottom bar.
+- A book leaves the Queue once its title or author is set to what a warning suggested,
+  typed or with the button. A second warning about the same value used to keep it there.
+- A narrator credit in an author tag ("Linda Fairstein--Narr: Allison Janney") is no
+  longer reported as a different author.
+- The fix for a title cut off after an opening bracket keeps the title's own wording, so
+  "The Song of the Quarkbeast (Un" does not lose its "The".
+- The notifications after Normalize and Match appear, and their Undo button works.
+- Undo restores where a value came from and re-checks the book, so a warning that the
+  edit settled comes back. Edits made before this version restore the value only.
 - Notification messages meet the 4.5:1 text contrast requirement. The orange and
   blue ones were hard to read.
 - The outlined badges and problem icons in a book's details, and the field badges in

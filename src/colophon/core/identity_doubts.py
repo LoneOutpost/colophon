@@ -36,6 +36,7 @@ _ENDS_IN_SERIES = re.compile(r"\bseries$", re.IGNORECASE)
 _FILE_CODE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9]{3,}$")
 # Below this length a title followed by more letters is likelier a different word than a cut one.
 _MIN_CUT_LENGTH = 10
+_ARTICLES = frozenset({"the", "a", "an"})
 # How alike two spellings of one name are ("Fanny Flagg", "Fannie Flagg"), given the same surname.
 _SAME_NAME = 0.85
 
@@ -115,6 +116,19 @@ def _fuller_folder_title(title: str, book: BookUnit) -> str | None:
     return folder if any(len(w) > 3 for w in shared) else None
 
 
+def _without_cut_end(title: str, folder_title: str | None) -> str | None:
+    """The title up to the bracket that was never closed, when the folder confirms the rest. Folder
+    names often leave out a leading article or run words together, so the title spells it better."""
+    openings = [i for i in (title.rfind("("), title.rfind("[")) if i > 0]
+    if not openings or folder_title is None:
+        return None
+    kept = title[:max(openings)].strip()
+    words, folder_words = canonical_words(kept), canonical_words(folder_title)
+    if words and words[0] in _ARTICLES and folder_words and folder_words[0] not in _ARTICLES:
+        words = words[1:]
+    return kept if words and "".join(words) == "".join(folder_words) else None
+
+
 def _title_doubt(book: BookUnit) -> Finding | None:
     title = (book.title or "").strip()
     if not title or book.provenance.get("title") == Provenance.MANUAL.value:
@@ -130,7 +144,8 @@ def _title_doubt(book: BookUnit) -> Finding | None:
         problem, suggested = "starts with a file code", _folder_title(book)
     elif (title.count("(") > title.count(")") or title.count("[") > title.count("]")
           or _cut_mid_word(title, book)):
-        problem, suggested = "looks cut off at the end", _fuller_folder_title(title, book)
+        problem = "looks cut off at the end"
+        suggested = _without_cut_end(title, _folder_title(book)) or _fuller_folder_title(title, book)
     elif _starts_mid_title(title):
         problem, suggested = "looks cut off at the start", _fuller_folder_title(title, book)
     else:
