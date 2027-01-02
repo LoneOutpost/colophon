@@ -7,12 +7,12 @@ from colophon.core.models import (
     FindingCode,
     FindingSeverity,
     SeriesRef,
+    active_findings,
 )
 from colophon.core.triage import (
     FACET_DEFAULTS,
     apply_facets,
     confidence_bucket,
-    has_open_findings,
     has_weak_identity,
     missing_fields,
     sort_books,
@@ -71,16 +71,16 @@ def test_missing_fields():
     assert "ident" not in missing_fields(_book(isbn="9780000000000"))
 
 
-def test_has_open_findings():
+def test_active_findings_skips_dismissed_and_retired_ones():
     f = Finding(code=FindingCode.MIXED_WORKS, severity=FindingSeverity.ERROR, detail="x")
-    assert has_open_findings(_book(findings=[f]))
-    assert not has_open_findings(
+    assert active_findings(_book(findings=[f]))
+    assert not active_findings(
         _book(findings=[f], acknowledged_findings=[FindingCode.MIXED_WORKS])
     )
-    assert not has_open_findings(_book())
+    assert not active_findings(_book())
     # LOOSE_IN_AUTHOR is retired from the user-facing surface -> not an open finding
     loose = Finding(code=FindingCode.LOOSE_IN_AUTHOR, severity=FindingSeverity.WARN, detail="x")
-    assert not has_open_findings(_book(findings=[loose]))
+    assert not active_findings(_book(findings=[loose]))
 
 
 def test_identity_tiers_maps_local_and_match():

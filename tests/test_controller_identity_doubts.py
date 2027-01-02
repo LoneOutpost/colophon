@@ -54,6 +54,29 @@ def test_an_existing_library_is_checked_on_startup(dayworld):
     assert book.state is BookState.NEEDS_REVIEW
 
 
+def test_an_upgrade_rebuilds_a_suggestion_stored_by_older_rules(dayworld, monkeypatch):
+    # An older version joined the kept authors with a comma, which saves them as one person. The
+    # catalog has not changed since, so only the new rules version makes startup look again.
+    ctrl, book_id = dayworld
+    book = ctrl.get_book(book_id)
+    book.authors = ["Philip José Farmer", "Piers Anthony", "Don Punchatz"]
+    book.source_files[0].tags.artist = "Philip Jose Farmer & Piers Anthony"
+    ctrl.ctx.books.upsert(book)
+    with monkeypatch.context() as older:
+        older.setattr(AppController, "_IDENTITY_RULES", 1)
+        ctrl.recompute_all_identity()
+        book = ctrl.get_book(book_id)
+        _doubt(book).suggested = "Philip José Farmer, Piers Anthony"
+        ctrl.ctx.books.upsert(book)
+        ctrl.ctx.state.set(ctrl._IDENTITY_MARKER, ctrl._catalog_fingerprint())
+        assert ctrl.recompute_all_identity() == 0
+    assert ctrl.recompute_all_identity() == 1
+    book = ctrl.get_book(book_id)
+    fixed = ctrl.apply_finding_suggestion(book, _doubt(book).key)
+    assert fixed.authors == ["Philip José Farmer", "Piers Anthony"]
+    assert ctrl.recompute_all_identity(force=True) == 0
+
+
 def test_dismissing_the_doubt_makes_the_book_ready_again(dayworld):
     ctrl, book_id = dayworld
     ctrl.recompute_all_identity()

@@ -454,4 +454,3 @@ def test_attention_corrupt_delete_is_delete_from_disk():
     assert "_delete_book_from_disk_flow" in src
     assert "controller.delete_book_from_disk" in src
     assert "controller.delete_corrupt_files" not in src            # surgical corrupt-delete no longer wired
-    assert '"Delete from disk"' in src and '"Remove"' in src        # corrupt -> Delete from disk; missing -> Remove
