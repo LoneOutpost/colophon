@@ -8,8 +8,10 @@ from colophon.core.editions import (
     edition_key,
     edition_note,
     ids_to_look_up,
+    other_editions,
 )
 from colophon.core.models import BookUnit, Finding, FindingCode, FindingSeverity, SourceFile
+from colophon.core.sources import SourceResult
 
 
 def _book(tmp_path, title, minutes, asin="B1", files=1):
@@ -69,3 +71,19 @@ def test_only_ids_without_an_answer_are_looked_up(tmp_path):
     books = [_book(tmp_path, "A", 9, "B1"), _book(tmp_path, "B", 9, "B2"), _book(tmp_path, "C", 9, "B2"),
              _book(tmp_path, "D", 9, None)]
     assert ids_to_look_up(books, _listed(None, asin="B1")) == ["B2"]   # B1: asked, not found
+
+
+def test_other_editions_are_the_same_book_under_another_id(tmp_path):
+    b = _book(tmp_path, "Moonraker", 434)
+    b.authors = ["Ian Fleming"]
+
+    def found(title, author, asin):
+        return SourceResult(provider="audnexus", title=title, authors=[author], asin=asin)
+
+    results = [found("Warriors: The New Prophecy #2: Moonrise", "Erin Hunter", "W1"),
+               found("Moonraker", "Ian Fleming", "B1"),                  # the edition in question
+               found("The Original James Bond Collection, Vol 1", "Ian Fleming", "C1"),
+               found("Ian Fleming", "Nicholas Shakespeare", "N1"),
+               found("Moonraker", "Ian Fleming", "B2"),
+               found("Moonraker (Unabridged)", "Fleming, Ian", "B3")]
+    assert [r.asin for r in other_editions(b, results)] == ["B2", "B3"]

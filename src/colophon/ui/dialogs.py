@@ -20,6 +20,7 @@ from nicegui import ui
 from colophon.adapters.lazylibrarian import PathPatterns
 from colophon.controller import SCAN_DIFF_ROW_CAP, AppController
 from colophon.core.chapters import Chapter, format_timecode, parse_timecode
+from colophon.core.editions import other_editions as editions_of
 from colophon.core.fields import EDITABLE_FIELDS, get_field
 from colophon.core.models import BookState, BookUnit
 from colophon.core.normalize import normalize_name
@@ -681,7 +682,7 @@ def compare_dialog(
                 logger.exception("search_matches failed")
                 results = []
             matches.clear()
-            matches.extend(results)
+            matches.extend(editions_of(book, results) if other_editions else results)
             show_candidates()
 
         def show_candidates() -> None:
@@ -699,7 +700,10 @@ def compare_dialog(
                     ui.label(
                         f"{service_label.get(state['service'], 'The source')} could not be reached. "
                         "Try again in a few minutes."
-                        if state.get("unavailable") else "No matches found"
+                        if state.get("unavailable") else
+                        "No other edition of this book was found. If its ID is wrong, clear the ASIN "
+                        "and narrator in the book's details."
+                        if other_editions else "No matches found"
                     ).classes("colophon-muted q-pa-sm")
                 results = ui.list().props("dense").classes("w-full")
                 if matches:
