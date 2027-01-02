@@ -303,6 +303,20 @@ body.body--dark { color: #ece4d8; }
 /* A fix can carry a whole title. It wraps as text beside its icon. */
 .colophon-attention-item .q-btn { padding: 4px 8px; }
 .colophon-attention-item .q-btn__content { flex-wrap: nowrap; text-align: left; }
+/* Manage: pairs of names that may be one. The buttons sit beside the names, or under them when narrow. */
+.colophon-name-pairs { background: var(--colophon-surface); border: 1px solid var(--colophon-line);
+  border-radius: 8px; padding: 12px 16px; }
+.colophon-name-pair { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-block: 8px; }
+.colophon-name-pair + .colophon-name-pair { border-top: 1px solid var(--colophon-line); }
+.colophon-name-pair .name-pair-text { flex: 1 1 16rem; min-width: 0; }
+.colophon-name-pair .q-btn { padding: 4px 8px; }
+/* NiceGUI's 1rem row gap on top of the gutter left a phone no room for the entry's name. */
+.colophon-catalog-list .q-item__section--side .nicegui-row { gap: 0; }
+.colophon-catalog-list .q-item__section--main { min-width: 0; overflow-wrap: anywhere; }
+.colophon-catalog-list .q-item__section--avatar { min-width: 0; padding-right: 12px; }
+/* In a narrow window the kinds scroll sideways and the buttons wrap under the filter. */
+.colophon-kinds { max-width: 100%; overflow-x: auto; }
+.colophon-catalog-filter { flex: 1 1 14rem; min-width: min(14rem, 100%); }
 /* Files list (batch reorder). Two strengths of the SAME tonal wash, not two different
    devices: a filter match gets the faint tint, a selected row the stronger one, so
    "matches the filter" and "matched and chosen" read as one scale rather than as two

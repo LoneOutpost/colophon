@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable, Sequence
 from urllib.parse import quote
 
 from nicegui import ui
 
 from colophon.controller import AppController
 from colophon.core.duplicate_check import DuplicateDestination
+from colophon.core.name_variants import MergeSuggestion
 from colophon.core.perf import span
 from colophon.services.cleanup import CleanupCandidate, CleanupReport
 from colophon.ui.chrome import name_control, page_body, page_header, page_section, page_toolbar
@@ -333,6 +335,23 @@ def _render_utilities(controller: AppController) -> None:
             empty_btn.on_click(_find_empties)
 
 
+def _listed(names: Sequence[str]) -> str:
+    """"A and B", or "A; B and C": a name can hold a comma of its own."""
+    return " and ".join(["; ".join(names[:-1]), names[-1]])
+
+
+def _clash_warning(clashes: Sequence[str]) -> None:
+    """The books a series merge would leave with one number. A warning only: the merge is allowed."""
+    if not clashes:
+        return
+    with ui.row().classes("items-start no-wrap gap-2 w-full"):
+        ui.icon("warning_amber", size="1.125rem").classes("text-warning")
+        with ui.column().classes("gap-0 col"):
+            ui.label("After merging, these books would share a number:").classes("text-caption")
+            for clash in clashes:
+                ui.label(clash).classes("text-caption")
+
+
 def render_manage(controller: AppController, initial_kind: str | None = None,
                   initial_filter: str = "") -> None:
     state: dict[str, object] = {
@@ -355,7 +374,8 @@ def render_manage(controller: AppController, initial_kind: str | None = None,
 
     def _on_filter(value: str) -> None:
         state["filter"] = value or ""
-        refresh()
+        _render_suggestions()
+        _render_entries()
 
     def _do_undo() -> None:
         batch_id = state["last_batch"]
@@ -434,20 +454,28 @@ def render_manage(controller: AppController, initial_kind: str | None = None,
                 )
         dialog.open()
 
-    def _merge_dialog() -> None:
-        kind = state["kind"]
+    def _merge_selected() -> None:
         sources = sorted(_selected())
         if len(sources) < 2:
             ui.notify("Select at least two entries to merge", type="warning")
             return
+        _merge_dialog(sources)
+
+    def _merge_dialog(sources: list[str], target: str = "", clashes: tuple[str, ...] = (),
+                      on_merged: Callable[[], None] = lambda: None) -> None:
+        kind = state["kind"]
         with modal() as dialog, ui.card().classes("w-96"):
             ui.label(f"Merge {len(sources)} {kind} entries").classes("text-subtitle1")
-            ui.label("; ".join(sources)).classes("text-caption colophon-muted")
-            target_in = ui.select(
-                options=sources,
-                label="Merge into",
-                new_value_mode="add-unique",
-            ).props("dense use-input").classes("w-full")
+            # A text box, not a select: a select dropped a typed name unless Enter was pressed first.
+            target_in = ui.input("Merge into", value=target).props("dense").classes("w-full")
+            with ui.row().classes("items-center gap-1 w-full"):
+                ui.label("Use:").classes("text-caption colophon-muted")
+                for name in sources:
+                    name_control(
+                        ui.button(name, on_click=lambda n=name: target_in.set_value(n)).props(
+                            "flat dense no-caps"),
+                        f"Use {name}")
+            _clash_warning(clashes)
             write_tags = _write_tags_checkbox()
 
             async def _confirm() -> None:
@@ -455,16 +483,17 @@ def render_manage(controller: AppController, initial_kind: str | None = None,
                 if not target:
                     ui.notify("Pick or type a target name", type="warning")
                     return
-                if len(sources) < 2:
-                    ui.notify("Select at least two entries to merge", type="warning")
-                    return
                 res = controller.merge_catalog_entries(kind, sources, target)  # type: ignore[arg-type]
+                if not res.affected_count:
+                    ui.notify("No books were changed", type="warning")
+                    return
                 state["last_batch"] = res.batch_id
                 ui.notify(f"Merged {len(sources)} into {target}")
                 await _maybe_write_tags(res, write_tags.value)
                 dialog.close()
                 _selected().clear()
                 refresh()
+                on_merged()
 
             with ui.row().classes("w-full justify-end q-gutter-sm q-mt-sm"):
                 ui.button("Cancel", on_click=dialog.close).props("flat")
@@ -478,21 +507,22 @@ def render_manage(controller: AppController, initial_kind: str | None = None,
     with ui.tab_panels(top_tabs, value="catalog").classes("w-full").props("keep-alive"):
         with ui.tab_panel("catalog").classes("q-pa-none"):
             with page_toolbar():
-                ui.toggle(
+                kind_toggle = ui.toggle(
                     _KIND_LABELS, value=state["kind"], on_change=lambda e: _on_kind(e.value)
-                ).props("no-caps").classes("colophon-seg")
-                with ui.row().classes("items-center w-full no-wrap q-gutter-sm"):
-                    filter_input(
+                ).props("no-caps").classes("colophon-seg colophon-kinds")
+                with ui.row().classes("items-center w-full q-gutter-sm"):
+                    filter_box = filter_input(
                         _on_filter, placeholder="Filter", value=str(state["filter"]),
                         aria_label="Filter entries",
-                    ).classes("col")
+                    ).classes("col colophon-catalog-filter")
                     merge_btn = ui.button(
-                        "Merge selected", icon="merge", on_click=_merge_dialog
+                        "Merge selected", icon="merge", on_click=_merge_selected
                     ).props("flat")
                     undo_btn = ui.button("Undo", icon="undo", on_click=_do_undo).props("flat")
                     ui.button("Franchises", icon="collections_bookmark",
                               on_click=lambda: ui.navigate.to("/franchises")).props("flat no-caps")
             with page_body("full"):
+                suggestion_box = ui.column().classes("w-full gap-0")
                 list_box = ui.column().classes("w-full gap-0")
         with ui.tab_panel("utilities").classes("q-pa-none"):
             _render_utilities(controller)
@@ -509,8 +539,93 @@ def render_manage(controller: AppController, initial_kind: str | None = None,
         _sync_buttons()
 
     def refresh() -> None:
+        """Show the catalog again after the kind or the library changed."""
+        suggestions.update((kind, controller.merge_suggestions(kind)) for kind in _KIND_LABELS)
+        _render_suggestions()
+        _render_entries()
+
+    def _render_entries() -> None:
         with span("manage list render"):
             _refresh()
+
+    # Found once per change, not on every key typed in the filter.
+    suggestions: dict[str, list[MergeSuggestion]] = {}
+    merge_buttons: list[ui.button] = []
+    kind_links: list[ui.button] = []
+
+    def _render_suggestions() -> None:
+        here = _matching(str(state["kind"]))
+        elsewhere = {kind: count for kind in suggestions if kind != state["kind"]
+                     and (count := len(_matching(kind)))}
+        suggestion_box.clear()
+        merge_buttons.clear()
+        kind_links.clear()
+        if not here and not elsewhere:
+            return
+        with suggestion_box, ui.column().classes("colophon-name-pairs w-full gap-0 q-mb-md"):
+            ui.label("Names that may be the same").classes("text-subtitle2").props(
+                "role=heading aria-level=2")
+            for index, suggestion in enumerate(here):
+                _suggestion_row(index, suggestion)
+            if elsewhere:
+                with ui.row().classes("items-center gap-2 q-mt-sm"):
+                    ui.label("Also found:" if here else "Found:").classes(
+                        "text-caption colophon-muted")
+                    for kind, count in elsewhere.items():
+                        kind_links.append(ui.button(
+                            f"{count} in {_KIND_LABELS[kind]}", on_click=lambda k=kind: _go_to_kind(k),
+                        ).props("flat dense no-caps"))
+
+    def _matching(kind: str) -> list[MergeSuggestion]:
+        needle = str(state["filter"]).strip().lower()
+        return [s for s in suggestions[kind] if any(needle in name.lower() for name in s.names)]
+
+    def _go_to_kind(kind: str) -> None:
+        kind_toggle.set_value(kind)
+        _focus_suggestion(0)
+
+    def _focus_suggestion(index: int) -> None:
+        """Put keyboard focus on the suggestion now at `index`, or what comes after the last one. The
+        control that was pressed is gone, which leaves focus at the top of the page."""
+        control = (merge_buttons[min(index, len(merge_buttons) - 1)] if merge_buttons
+                   else kind_links[0] if kind_links else filter_box)
+        with suggestion_box:
+            # Waits for the merge dialog to close, and leaves focus alone if the user has moved it.
+            ui.run_javascript(
+                "(function go(tries) {"
+                f" const el = getHtmlElement({control.id});"
+                " if (!el || document.querySelector('.q-dialog')) {"
+                "  if (tries) setTimeout(() => go(tries - 1), 50);"
+                " } else if (document.activeElement === document.body) {"
+                "  (el.querySelector('input') || el).focus();"
+                " }})(40)")
+
+    def _suggestion_row(index: int, suggestion: MergeSuggestion) -> None:
+        names = _listed(suggestion.names)
+        with ui.element("div").classes("colophon-name-pair w-full"):
+            with ui.column().classes("gap-1 name-pair-text"):
+                ui.label(_listed([
+                    f"{name} ({count} {'book' if count == 1 else 'books'})"
+                    for name, count in zip(suggestion.names, suggestion.counts, strict=True)]))
+                _clash_warning(suggestion.clashes)
+            with ui.row().classes("items-center no-wrap gap-2"):
+                merge_buttons.append(name_control(
+                    ui.button("Merge", icon="merge", on_click=lambda: _merge_dialog(
+                        list(suggestion.names), suggestion.target, suggestion.clashes,
+                        on_merged=lambda: _focus_suggestion(index),
+                    )).props("outline dense no-caps"),
+                    f"Merge {names}"))
+                name_control(
+                    ui.button("Keep separate", icon="close",
+                              on_click=lambda: _keep_separate(index, suggestion)).props(
+                        "flat dense no-caps"),
+                    f"Keep separate: {names}")
+
+    def _keep_separate(index: int, suggestion: MergeSuggestion) -> None:
+        controller.dismiss_merge_suggestion(suggestion.key)
+        ui.notify(f"Kept separate: {_listed(suggestion.names)}")
+        refresh()
+        _focus_suggestion(index)
 
     def _entry_row(entry) -> None:
         with ui.item():
