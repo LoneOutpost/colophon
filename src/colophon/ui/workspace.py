@@ -553,6 +553,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             books = controller.books_to_check_matches(list(tree.all_books))
         elif kind == "check_quality":
             books = controller.books_to_check_quality(list(tree.all_books))
+        elif kind == "check_edition":
+            books = controller.books_to_check_edition(list(tree.all_books))
         elif kind == "author":
             node = next((a for a in tree.authors if a.name == key), None)
             # dedup by id: a book in two of this author's series is filed under each
@@ -1872,15 +1874,68 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         else:
             el.set_visibility(False)
 
+    def _keep_edition(book) -> None:
+        controller.keep_edition(book)
+        ui.notify(f"Kept the edition for {book.title}")
+        repaint(list=True, nav=True)
+
+    def _edition_actions(book) -> None:
+        with ui.row().classes("queue-group-actions"):
+            name_control(
+                ui.button("Find another edition", icon="travel_explore", on_click=lambda: compare_dialog(
+                    controller, book, show_detail=show_detail, other_editions=True,
+                    refresh_list=lambda: repaint(list=True, nav=True, status=True),
+                )).props("outline dense no-caps"),
+                f"Find another edition of {book.title}")
+            name_control(
+                ui.button("Keep this edition", icon="done", on_click=lambda: _keep_edition(book)).props(
+                    "flat dense no-caps"),
+                f"Keep this edition for {book.title}")
+
+    def _edition_lookup() -> None:
+        """Offer to ask for the lengths not known yet. Asking sends IDs out, so it waits for a click."""
+        ids = controller.editions_to_look_up()
+        if not ids:
+            return
+        with ui.column().classes("w-full q-pa-sm gap-2"):
+            ui.label(
+                "Compares each book's length with the edition its Audible ID names. A large difference "
+                "can mean the ID belongs to another recording. Looking up a length sends the ID to "
+                "Audnexus."
+            ).classes("text-body2")
+            button = ui.button(f"Look up {len(ids)} length{'' if len(ids) == 1 else 's'}",
+                               icon="travel_explore").props("outline no-caps")
+            status = ui.label().classes("text-caption colophon-muted").props("role=status")
+
+        def _progress(done: int, total: int) -> None:
+            if not status.is_deleted:
+                status.set_text(f"Looked up {done} of {total}")
+
+        async def _run() -> None:
+            with busy(button):
+                result = await controller.look_up_editions(progress=_progress)
+            if result.unavailable:
+                ui.notify(f"{result.unavailable} could not be looked up. Try again in a few minutes.",
+                          type="warning")
+            repaint(list=True, nav=True)
+
+        button.on_click(single_flight(_run))
+
     def _render_more() -> None:
         books = _list_view["books"]
         start = _list_view["rendered"]
         end = min(start + _PAGE, len(books))
         if start >= end or _list_el["el"] is None:
             return
+        editions = scope["kind"] == "check_edition"
+        notes = controller.edition_notes(books[start:end]) if editions else {}
         with _list_el["el"]:
             for book in books[start:end]:
-                _build_row(book, note=_mixed_quality(book) if scope["kind"] == "check_quality" else None)
+                if scope["kind"] == "check_quality":
+                    notes[book.id] = _mixed_quality(book)
+                _build_row(book, note=notes.get(book.id))
+                if editions:
+                    _edition_actions(book)
         _list_view["rendered"] = end
         _update_list_footer()
 
@@ -1944,8 +1999,14 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         _list_view["rendered"] = 0
         _sync_deselect_btn()   # the visible set changed -> re-label deselect (visible vs all)
         with list_container:
+            if scope["kind"] == "check_edition":
+                _edition_lookup()
             if not books:
-                if book_filter["text"].strip():
+                if scope["kind"] == "check_edition":
+                    if not controller.editions_to_look_up():
+                        with empty_state("done_all", "No editions to check"):
+                            pass
+                elif book_filter["text"].strip():
                     with empty_state(
                         "search_off", "No books match your filter",
                         "Try a different term, or clear the filter to see everything in view.",
@@ -2610,6 +2671,14 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         f"Check audio quality ({len(mixed)})", "graphic_eq", kind == "check_quality",
                         lambda: _set_scope("check_quality", None),
                         checkbox=_node_checkbox([b.id for b in mixed]),
+                    )
+                other_edition = controller.books_to_check_edition(scoped)
+                if other_edition or kind == "check_edition" or controller.editions_to_look_up():
+                    _nav_item(
+                        f"Check edition ({len(other_edition)})" if other_edition else "Check edition",
+                        "record_voice_over", kind == "check_edition",
+                        lambda: _set_scope("check_edition", None),
+                        checkbox=_node_checkbox([b.id for b in other_edition]) if other_edition else None,
                     )
                 if view["group_by"] == "phase":
                     universe = [b for b in tree.all_books if _in_folder(b)]

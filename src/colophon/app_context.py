@@ -19,6 +19,7 @@ from colophon.adapters.repository.store import (
     GroupingOverrideRepo,
     HistoryRepo,
     KnownFranchiseRepo,
+    ListedEditionRepo,
     NodeOverrideRepo,
     OperationRepo,
     connect,
@@ -62,6 +63,7 @@ class AppContext:
     grouping: GroupingOverrideRepo
     aliases: EntityAliasRepo
     franchises: KnownFranchiseRepo
+    editions: ListedEditionRepo
     graph: GraphStore
     library_graph: LibraryGraph
     sources: list[MetadataSource]
@@ -107,6 +109,7 @@ class AppContext:
             grouping=GroupingOverrideRepo(conn),
             aliases=EntityAliasRepo(conn),
             franchises=KnownFranchiseRepo(conn),
+            editions=ListedEditionRepo(conn),
             graph=graph_store,
             library_graph=library_graph,
             sources=sources,
