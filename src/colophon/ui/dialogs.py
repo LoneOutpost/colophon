@@ -607,8 +607,11 @@ def compare_dialog(
     *,
     show_detail: Callable[[str], None],
     refresh_list: Callable[[], None],
+    other_editions: bool = False,
 ) -> None:
-    """Search metadata sources for the book and apply selected fields from a match."""
+    """Search metadata sources for the book and apply selected fields from a match.
+    `other_editions` leaves the book's ASIN and ISBN out of the search, because a source asked for an
+    ID returns only that edition."""
     field_labels = {
         "title": "Title", "author": "Author", "narrator": "Narrator",
         "series": "Series", "sequence": "Sequence", "year": "Year",
@@ -620,9 +623,9 @@ def compare_dialog(
         "title": get_field(book, "title") or "",
         "author": get_field(book, "author") or "",
         "series": get_field(book, "series") or "",
-        "asin": get_field(book, "asin") or "",
-        "isbn": get_field(book, "isbn") or "",
-        "service": services[0][0] if services else None,
+        "asin": "" if other_editions else get_field(book, "asin") or "",
+        "isbn": "" if other_editions else get_field(book, "isbn") or "",
+        "service": "audnexus" if other_editions and "audnexus" in service_label else services[0][0] if services else None,
     }
     matches: list = []
 

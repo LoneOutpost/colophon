@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from colophon.core.editions import ListedEdition
 from colophon.core.graph_records import EdgeRecord, NodeRecord
 from colophon.core.models import BookState, BookUnit, EditChange, NodeOverride, OperationRecord
 
@@ -510,6 +511,34 @@ class EntityAliasRepo:
             "SELECT kind, name_key, canonical FROM entity_aliases"
         ).fetchall()
         return {(r["kind"], r["name_key"]): r["canonical"] for r in rows}
+
+
+@dataclass
+class ListedEditionRepo:
+    """What a source lists for each Audible ID that has been asked about (see core/editions.py)."""
+
+    conn: sqlite3.Connection
+    _generation: int = field(default=0, init=False, repr=False)
+
+    @property
+    def generation(self) -> int:
+        """Bumped on every write, for caches of views derived from it."""
+        return self._generation
+
+    def set(self, asin: str, edition: ListedEdition) -> None:
+        self.conn.execute(
+            "INSERT INTO listed_editions (asin, runtime_ms, narrators) VALUES (?, ?, ?) "
+            "ON CONFLICT(asin) DO UPDATE SET runtime_ms = excluded.runtime_ms, "
+            "narrators = excluded.narrators",
+            (asin, edition.runtime_ms, json.dumps(edition.narrators)),
+        )
+        self.conn.commit()
+        self._generation += 1
+
+    def all(self) -> dict[str, ListedEdition]:
+        rows = self.conn.execute("SELECT asin, runtime_ms, narrators FROM listed_editions").fetchall()
+        return {r["asin"]: ListedEdition(runtime_ms=r["runtime_ms"], narrators=json.loads(r["narrators"]))
+                for r in rows}
 
 
 @dataclass
