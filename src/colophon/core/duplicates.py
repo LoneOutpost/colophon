@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -55,13 +55,18 @@ def _is_part_of_same(a: BookUnit, b: BookUnit) -> bool:
     return bool(shapes_a & shapes_b) and stems_a.isdisjoint(stems_b)
 
 
-def _joined(books: list[BookUnit], same) -> list[list[BookUnit]]:
-    """`books` in clusters where each member is `same` as another one in it."""
-    clusters: list[list[BookUnit]] = []
-    for book in books:
-        linked = [c for c in clusters if any(same(book, other) for other in c)]
-        clusters = [c for c in clusters if c not in linked]
-        clusters.append([b for c in linked for b in c] + [book])
+def cluster[T](items: Iterable[T], same: Callable[[T, T], bool]) -> list[list[T]]:
+    """`items` in clusters where each member is `same` as another one in it."""
+    clusters: list[list[T]] = []
+    for item in items:
+        linked: list[T] = []
+        apart: list[list[T]] = []
+        for c in clusters:
+            if any(same(item, other) for other in c):
+                linked += c
+            else:
+                apart.append(c)
+        clusters = [*apart, [*linked, item]]
     return clusters
 
 
@@ -104,14 +109,14 @@ def find_repeats(books: Iterable[BookUnit]) -> list[Repeat]:
 
     found: list[Repeat] = []
     for titled in by_title.values():
-        for same_book in _joined(titled, _share_author) if len(titled) > 1 else []:
+        for same_book in cluster(titled, _share_author) if len(titled) > 1 else []:
             whole: list[BookUnit] = []
-            for cluster in _joined(same_book, _is_part_of_same):
-                if len(cluster) > 1:
-                    found.append(Repeat("parts", tuple(cluster),
-                                        f"one book listed in {len(cluster)} parts"))
+            for entries in cluster(same_book, _is_part_of_same):
+                if len(entries) > 1:
+                    found.append(Repeat("parts", tuple(entries),
+                                        f"one book listed in {len(entries)} parts"))
                 else:
-                    whole += cluster
+                    whole += entries
             # A split book is compared with its copies once it is whole again.
             if len(whole) > 1:
                 found.append(Repeat("copies", tuple(whole), _describe_copies(whole)))
