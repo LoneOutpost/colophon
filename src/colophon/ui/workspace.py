@@ -1774,7 +1774,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         _after_select()
         _persist_view()
 
-    def _build_row(book, note: str | None = None) -> None:
+    def _build_row(book, note: str | None = None, *, wrap_note: bool = False) -> None:
         # `note` (the Queue's reason for a lone book) renders as a caption under the byline.
         # Every book is always individually selectable. The leading checkbox
         # toggles selection; clicking the title section opens the detail view.
@@ -1832,7 +1832,9 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         ).tooltip(f"{field.capitalize()}: {controller.source_tooltip(prov)}")
                 if note:
                     # Muted, not text-warning: the warning hue misses AA as text on the dark surface.
-                    ui.label(note).classes("text-caption colophon-muted ellipsis").tooltip(note)
+                    caption = ui.label(note).classes("text-caption colophon-muted")
+                    if not wrap_note:
+                        caption.classes("ellipsis").tooltip(note)
                 # Line 3: the file facts, then genre/tag chips. Kept on one line, never wrapped.
                 total = sum(sf.duration_seconds for sf in book.source_files)
                 quality = book_quality_summary(book.source_files)
@@ -1880,7 +1882,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         repaint(list=True, nav=True)
 
     def _edition_actions(book) -> None:
-        with ui.row().classes("queue-group-actions"):
+        with ui.row().classes("book-row-actions"):
             name_control(
                 ui.button("Find another edition", icon="travel_explore", on_click=lambda: compare_dialog(
                     controller, book, show_detail=show_detail, other_editions=True,
@@ -1888,9 +1890,9 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 )).props("outline dense no-caps"),
                 f"Find another edition of {book.title}")
             name_control(
-                ui.button("Keep this edition", icon="done", on_click=lambda: _keep_edition(book)).props(
+                ui.button("Keep edition", icon="done", on_click=lambda: _keep_edition(book)).props(
                     "flat dense no-caps"),
-                f"Keep this edition for {book.title}")
+                f"Keep edition for {book.title}")
 
     def _edition_lookup() -> None:
         """Offer to ask for the lengths not known yet. Asking sends IDs out, so it waits for a click."""
@@ -1933,7 +1935,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             for book in books[start:end]:
                 if scope["kind"] == "check_quality":
                     notes[book.id] = _mixed_quality(book)
-                _build_row(book, note=notes.get(book.id))
+                _build_row(book, note=notes.get(book.id), wrap_note=editions)
                 if editions:
                     _edition_actions(book)
         _list_view["rendered"] = end

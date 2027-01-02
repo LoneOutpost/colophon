@@ -191,6 +191,10 @@ body.body--dark { color: #ece4d8; }
 .colophon-queue-group .queue-group-actions { padding: 0 8px 8px 36px; gap: 4px; }
 .colophon-queue-group .queue-group-actions .q-btn { padding: 2px 8px; }
 .colophon-queue-group > .q-list { padding-left: 28px; }
+/* A book row's own buttons line up under its title, and the divider comes after them. */
+.book-row-actions { padding: 0 8px 8px 104px; gap: 4px; }
+.book-row-actions .q-btn { padding: 2px 8px; }
+.q-list--separator > .book-row-actions + .q-item { border-top: 1px solid var(--colophon-line); }
 /* The genre chip on line 3 gives way (ellipsis) before the duration and quality beside it do, but
    never to an empty box; the "+N" count keeps its width. */
 .book-row .colophon-tag-chip { min-width: 3.5rem; flex-shrink: 1; overflow: hidden; }
