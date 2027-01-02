@@ -123,3 +123,13 @@ def test_people_disagree_only_when_each_side_names_someone_the_other_does_not():
     assert not people_disagree("Linda Fairstein--Narr: Allison Janney", "Linda Fairstein")
     assert not people_disagree("Anne McCaffrey & Elizabeth Scarborough", "Anne McCaffrey")
     assert not people_disagree("", "Isaac Asimov")
+
+
+def test_a_co_author_after_a_narrator_credit_is_kept():
+    assert split_people("Lee Smith--Narr: Linda Stephens; John Roe") == ["Lee Smith", "John Roe"]
+    assert split_people("Lee Smith--Narr: Linda Stephens, John Roe", separators=[","]) == [
+        "Lee Smith", "John Roe"]
+
+
+def test_a_narrator_credit_in_its_own_entry_is_not_a_person():
+    assert split_people("Lee Smith; --Narr: Linda Stephens") == ["Lee Smith"]

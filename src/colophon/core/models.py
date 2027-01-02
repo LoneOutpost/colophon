@@ -437,7 +437,8 @@ def is_settled(book: BookUnit, finding: Finding) -> bool:
     if finding.field == "title":
         return normalize_key(book.title or "") == normalize_key(finding.suggested)
     if finding.field == "authors":
-        return ({normalize_key(a) for a in book.authors}
+        # A typed or applied value is stored as written ("A & B"), so split both sides.
+        return ({normalize_key(p) for a in book.authors for p in split_people(a)}
                 == {normalize_key(p) for p in split_people(finding.suggested)})
     return False
 

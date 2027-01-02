@@ -77,6 +77,7 @@ from colophon.ui.dialogs import (
     match_dialog,
     modal,
     move_rename_dialog,
+    notify_with_undo,
     persist_dialog,
     quick_match_dialog,
     remap_dialog,
@@ -1598,16 +1599,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     if not changed:
                         ui.notify("Nothing to normalize")
                         return
-                    ui.notify(
-                        f"Normalized {changed} book(s)",
-                        actions=[
-                            {
-                                "label": "Undo",
-                                "color": "white",
-                                "handler": lambda b=batch: (controller.undo(b), refresh_list(), refresh_status()),
-                            }
-                        ],
-                    )
+                    notify_with_undo(
+                        f"Normalized {changed} book(s)", lambda: controller.undo(batch), _refresh_all)
                     _clear_selection()
 
                 norm_btn = ui.button("Normalize", icon="text_format").props("outline")

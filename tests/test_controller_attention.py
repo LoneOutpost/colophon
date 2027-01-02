@@ -180,6 +180,17 @@ def test_apply_finding_suggestion_writes_authors(tmp_path):
     ctx.close()
 
 
+@pytest.mark.parametrize("folder", ["Arthur Clarke & Stephen Baxter", "By Bernard Cornwell"])
+def test_an_applied_author_settles_however_the_folder_spells_it(tmp_path, folder):
+    ctx = _ctx(tmp_path)
+    ctrl = AppController(ctx)
+    book = _conflicted(ctx, tmp_path, field="authors", current="Zed Quill", suggested=folder,
+                       source="tag", detail=f"author: tag 'Zed Quill' vs folder '{folder}'")
+    updated = ctrl.apply_finding_suggestion(book, book.findings[0].key)
+    assert not any(f.field == "authors" for f in ctrl._active_findings(ctx.books.get(updated.id)))
+    ctx.close()
+
+
 def test_apply_finding_suggestion_refuses_a_finding_without_a_value(tmp_path):
     import pytest
 

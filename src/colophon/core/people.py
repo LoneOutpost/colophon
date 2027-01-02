@@ -29,6 +29,13 @@ def strip_narrator_credit(value: str) -> str:
     return _NARRATOR_SUFFIX.sub("", value).strip() or value
 
 
+def _without_narrator_credits(entries: list[str]) -> list[str]:
+    """`entries` with each one's narrator credit removed. An entry that is only a credit is dropped,
+    unless nothing else is left. Applied per entry, so a co-author listed after a credit is kept."""
+    kept = [name for entry in entries if (name := _NARRATOR_SUFFIX.sub("", entry).strip())]
+    return kept or [entry.strip() for entry in entries if entry.strip()]
+
+
 def _looks_like_full_name(part: str) -> bool:
     """A 'First Last' name has internal whitespace; 'Frank' or 'Jr.' does not."""
     return " " in part.strip()
@@ -47,17 +54,18 @@ def split_people(value: str | None, *, separators: list[str] | None = None) -> l
     """
     if not value or not value.strip():
         return []
-    value = strip_narrator_credit(_BYLINE_PREFIX.sub("", value))
+    value = _BYLINE_PREFIX.sub("", value)
     if not value.strip():
         return []
 
     if separators is not None:
         pattern = "|".join(re.escape(sep) for sep in separators)
-        parts = re.split(pattern, value) if pattern else [value]
-        return [p.strip() for p in parts if p.strip()]
+        return _without_narrator_credits(re.split(pattern, value) if pattern else [value])
 
     out: list[str] = []
-    for chunk in _AUTO_SEPARATORS.split(value):
+    # Only ';' ends a credit: "Narrated by A & B" credits both.
+    entries = _without_narrator_credits(value.split(";"))
+    for chunk in (c for entry in entries for c in _AUTO_SEPARATORS.split(entry)):
         chunk = chunk.strip()
         if not chunk:
             continue

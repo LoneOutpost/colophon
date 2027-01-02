@@ -68,6 +68,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   longer reported as a different author.
 - The fix for a title cut off after an opening bracket keeps the title's own wording, so
   "The Song of the Quarkbeast (Un" does not lose its "The".
+- The notifications after Normalize and Match appear, and their Undo button works.
 - Undo restores where a value came from and re-checks the book, so a warning that the
   edit settled comes back. Edits made before this version restore the value only.
 - Notification messages meet the 4.5:1 text contrast requirement. The orange and
