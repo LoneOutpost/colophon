@@ -184,8 +184,7 @@ body.body--dark { color: #ece4d8; }
    for a 40px avatar neither of them is. Sizing them to their content hands that width to the title. */
 .book-row .q-item__section--avatar { min-width: 0; padding-right: 8px; }
 /* A note is a sentence, and the end of it can be what decides ("read by Frank Muller"). */
-.book-row .book-row-note { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2; overflow: hidden; }
+.book-row .book-row-note { white-space: normal; overflow-wrap: anywhere; }
 /* Buttons that answer the row's question go under its text, inside the row. */
 .book-row-wrap { flex-wrap: wrap; }
 .book-row-wrap > .q-item__section--main { flex-basis: 60%; }

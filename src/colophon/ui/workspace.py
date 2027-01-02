@@ -462,7 +462,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     view: dict[str, object] = {
         "multiselect": False, "group_by": "author",
     }
-    _list_view: dict[str, object] = {"books": [], "rendered": 0}
+    _list_view: dict[str, object] = {"books": [], "rendered": 0, "sig": None}
     _list_el: dict[str, object] = {"el": None}      # the ui.list() holding rows
     # Navigator entity rows are windowed the same way the book list is: a slice is
     # rendered up front and the rest fill in on scroll. `pending` holds one zero-arg
@@ -601,6 +601,11 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         books = [b for b in controller.library_tree().all_books
                  if _in_folder(b) and _matches_filter(b, conditions)]
         return apply_facets(books, view["facets"])
+
+    def _list_signature() -> tuple[str, ...]:
+        """Which list is on screen: its scope and filters. Only an author, series or phase has a key."""
+        return (str(scope["kind"]), str(scope["key"]), str(folder_filter["path"]),
+                book_filter["text"], repr(view["facets"]))
 
     def _filters_active() -> bool:
         return bool(book_filter["text"].strip() or folder_filter["path"]
@@ -1841,7 +1846,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         ).tooltip(f"{field.capitalize()}: {controller.source_tooltip(prov)}")
                 if note:
                     # Muted, not text-warning: the warning hue misses AA as text on the dark surface.
-                    ui.label(note).classes("text-caption colophon-muted book-row-note").tooltip(note)
+                    ui.label(note).classes("text-caption colophon-muted book-row-note")
                 # Line 3: the file facts, then genre/tag chips. Kept on one line, never wrapped.
                 total = sum(sf.duration_seconds for sf in book.source_files)
                 quality = book_quality_summary(book.source_files)
@@ -1934,10 +1939,10 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
 
         button.on_click(single_flight(_run))
 
-    def _render_more() -> None:
+    def _render_more(upto: int = 0) -> None:
         books = _list_view["books"]
         start = _list_view["rendered"]
-        end = min(start + _PAGE, len(books))
+        end = min(max(start + _PAGE, upto), len(books))
         if start >= end or _list_el["el"] is None:
             return
         editions = scope["kind"] == "check_edition"
@@ -2009,8 +2014,12 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             return
         _queue_view.update(open=set(), sig=None)
         books = _visible_books()
-        _list_view["books"] = books
-        _list_view["rendered"] = 0
+        # As in the Queue: after an action on the same list, draw as many rows as before and leave the
+        # scroll alone, so the book that gets focus is there and in view.
+        sig = (*_list_signature(), view["sort"])
+        same_view = sig == _list_view["sig"]
+        was_shown = _list_view["rendered"] if same_view else 0
+        _list_view.update(books=books, rendered=0, sig=sig)
         _sync_deselect_btn()   # the visible set changed -> re-label deselect (visible vs all)
         with list_container:
             if scope["kind"] == "check_edition":
@@ -2040,8 +2049,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 return
             _list_el["el"] = ui.list().props("separator dense").classes("w-full")
             _list_footer["el"] = ui.label().classes("text-caption colophon-muted q-pa-sm")
-        _render_more()
-        if list_scroll is not None:
+        _render_more(upto=was_shown)
+        if not same_view and list_scroll is not None:
             list_scroll.scroll_to(percent=0.0)
 
     def _render_queue(was_rendered: int = 0) -> None:
@@ -2054,7 +2063,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         open groups open, as many groups rendered and the scroll where it was; a new scope or filter
         starts closed at the top."""
         queue = controller.review_queue(_queue_candidates())
-        sig = (scope["key"], str(folder_filter["path"]), book_filter["text"], repr(view["facets"]))
+        sig = _list_signature()
         same_view = sig == _queue_view["sig"]
         if not same_view:
             _queue_view.update(open=set(), sig=sig)
@@ -2062,8 +2071,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
         # Distinct queued books, for the selection helpers. rendered == len keeps the book-row
         # windowing (_render_more, _ensure_rendered, the scroll handler) out of queue mode; the
         # queue windows its own entries below.
-        _list_view["books"] = list({b.id: b for g in queue.groups for b in g.books}.values())
-        _list_view["rendered"] = len(_list_view["books"])
+        queued = list({b.id: b for g in queue.groups for b in g.books}.values())
+        _list_view.update(books=queued, rendered=len(queued), sig=None)
         _sync_deselect_btn()
         with list_container:
             if not queue.groups:
