@@ -6,7 +6,7 @@ from nicegui import ui
 
 from colophon.controller import AppController
 from colophon.core.stats import library_stats, top_entries
-from colophon.ui.chrome import page_body, page_header, page_section
+from colophon.ui.chrome import page_body, page_header, page_section, pressable
 
 # Kinds shown as "top" lists, paired with their display label.
 _TOP_KINDS = [
@@ -90,9 +90,10 @@ def render_stats(controller: AppController) -> None:
                     if not entries:
                         ui.label("None yet").classes("text-caption colophon-muted")
                     for entry in entries:
-                        with ui.row().classes(
-                            "items-center w-full no-wrap cursor-pointer"
-                        ).on("click", lambda e=entry: ui.navigate.to(f"/?filter={e.name}")):
+                        with pressable(
+                            ui.row().classes("items-center w-full no-wrap"),
+                            lambda e=entry: ui.navigate.to(f"/?filter={e.name}"),
+                        ):
                             ui.label(entry.name).classes("col ellipsis text-body2")
                             ui.badge(str(entry.count)).props("outline").classes(
                                 "colophon-chip"

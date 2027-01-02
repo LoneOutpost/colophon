@@ -8,7 +8,7 @@ action buttons, which land between the spacer and the dark-mode toggle.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from nicegui import ui
@@ -17,11 +17,25 @@ from colophon.controller import AppController
 from colophon.ui.tabs import app_tabs
 from colophon.ui.theme import apply_theme, dark_mode_button, setup_dark_mode
 
+# Quasar gives a menu's choices the role of list items, which a menu may not hold.
+ui.menu_item.default_props("role=menuitem")
+
 
 def name_control[E: ui.element](element: E, name: str) -> E:
     """Give a control its accessible name. Assigns the attribute instead of going through `.props()`
     with a string, because names carry tag and folder text and a quote in one could add a prop."""
     element.props["aria-label"] = name
+    return element
+
+
+def pressable[E: ui.element](element: E, on_press: Callable[[], object], *, name: str = "") -> E:
+    """Make an element that is not a button work as one: a click, Enter or Space runs `on_press`.
+    Without `name`, a screen reader reads the element's own text."""
+    if name:
+        name_control(element, name)
+    element.classes("cursor-pointer").props("role=button tabindex=0")
+    for event in ("click", "keydown.enter", "keydown.space.prevent"):
+        element.on(event, lambda: on_press(), args=[])
     return element
 
 
@@ -99,7 +113,10 @@ def jobs_indicator(controller: AppController) -> None:
     with btn:
         ui.spinner(size="sm", color="primary")
         badge = ui.badge("").props("floating color=primary rounded")
-        with ui.menu().props("anchor='bottom right' self='top right'").classes("colophon-jobs-menu"):
+        # Progress, not choices, so it is announced as a dialog and not as a menu.
+        with name_control(ui.menu(), "Active jobs").props(
+            "role=dialog anchor='bottom right' self='top right'"
+        ).classes("colophon-jobs-menu"):
             ui.item_label("Active jobs").props("header").classes("text-weight-medium")
 
             @ui.refreshable

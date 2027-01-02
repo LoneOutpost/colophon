@@ -19,7 +19,14 @@ from colophon.core.graph_explore import KIND_COLOR, KIND_ICON, KIND_LABEL, KINDS
 from colophon.core.graph_records import book_node_id
 from colophon.core.graph_view import FolderRow, folder_rows, graph_summary, grouping_cohort
 from colophon.core.view_state import view_to_snapshot
-from colophon.ui.chrome import body_column, empty_state, page_header, page_toolbar
+from colophon.ui.chrome import (
+    body_column,
+    empty_state,
+    name_control,
+    page_header,
+    page_toolbar,
+    pressable,
+)
 from colophon.ui.dialogs import busy, modal
 
 logger = logging.getLogger(__name__)
@@ -74,7 +81,7 @@ def reclassify_folder_dialog(controller: AppController, path: Path, current_kind
         await _finish(f"Cleared the classification on {path.name}")
 
     current = (KIND_LABEL.get(current_kind, current_kind) or "unclassified").lower()
-    with modal() as dialog, ui.card().classes("w-72"):
+    with modal("Reclassify folder") as dialog, ui.card().classes("w-72"):
         ui.label("Reclassify folder").classes("text-subtitle1")
         ui.label(f"{path.name}: currently {current}").classes("text-caption colophon-muted")
         with ui.column().classes("w-full gap-1 q-mt-xs"):
@@ -105,7 +112,7 @@ def combine_folder_dialog(controller: AppController, folder: Path, *, on_done=No
             if asyncio.iscoroutine(result):
                 await result
 
-    with modal() as dialog, ui.card().classes("w-96"):
+    with modal("Combine into one book") as dialog, ui.card().classes("w-96"):
         ui.label("Combine into one book").classes("text-subtitle1")
         ui.label(
             f"{folder.name}: {len(books)} books become one. The best-identified book's details "
@@ -121,10 +128,27 @@ def combine_folder_dialog(controller: AppController, folder: Path, *, on_done=No
     dialog.open()
 
 
-def _folder_header(row: FolderRow, *, on_classify, on_combine, on_attention) -> None:
-    """One folder's header content: review dot, name, classification badges, rollup markers
-    (book count, attention chip, multi-book/container Combine), and the classify affordances."""
-    with ui.row().classes("items-center q-gutter-xs no-wrap w-full"):
+def _folder_marker(row: FolderRow) -> str:
+    """What the folder's shape says about it, when it may need combining."""
+    if row.multi_book:
+        return "Multiple books"
+    return "Loose files + subfolders" if row.is_container_shape else ""
+
+
+def _book_count(row: FolderRow) -> str:
+    return f"{row.book_count} book{'s' if row.book_count != 1 else ''}" if row.book_count else ""
+
+
+def _folder_name(row: FolderRow) -> str:
+    """Everything `_folder_facts` shows, as the one name a screen reader gets for the header."""
+    return " ".join(filter(None, (row.label, *row.badges, _book_count(row), _folder_marker(row),
+                                  "needs review" if row.needs_review else "")))
+
+
+def _folder_facts(row: FolderRow) -> None:
+    """What a folder is: review dot, name, classification badges, book count and shape marker. No
+    controls, because a folder with sub-folders shows this inside a button."""
+    with ui.row().classes("items-center q-gutter-xs no-wrap"):
         if row.needs_review:
             ui.icon("fiber_manual_record", size="0.6rem", color="warning").tooltip(
                 "Needs review — unclassified or an unconfirmed guess")
@@ -135,42 +159,55 @@ def _folder_header(row: FolderRow, *, on_classify, on_combine, on_attention) -> 
         for b in row.badges:
             ui.badge(b).props("outline").classes("colophon-chip").tooltip(_CLASSIFICATION_BADGE_TIP)
         if row.book_count:
-            ui.label(f"{row.book_count} book{'s' if row.book_count != 1 else ''}").classes(
-                "colophon-muted text-caption")
-        if row.attention_count:
-            chip = ui.badge(f"⚠ {row.attention_count}").props("color=warning").classes(
-                "cursor-pointer")
-            chip.tooltip("Books here need attention — open them in the Library")
-            chip.on("click", lambda _=None, p=row.path: on_attention(p))
-        if row.multi_book or row.is_container_shape:
-            marker = "Multiple books" if row.multi_book else "Loose files + subfolders"
+            ui.label(_book_count(row)).classes("colophon-muted text-caption")
+        if marker := _folder_marker(row):
             ui.badge(marker).props("color=grey-7 outline").classes("colophon-chip")
+
+
+def _folder_actions(row: FolderRow, *, on_classify, on_combine, on_attention) -> None:
+    """What can be done with a folder: open its problem books, combine, and classify. Call it inside
+    the folder's row, because the classify menu also opens on a right-click anywhere on that row."""
+    with ui.row().classes("items-center q-gutter-xs no-wrap"):
+        if n := row.attention_count:
+            name_control(
+                ui.button(str(n), icon="warning_amber", on_click=lambda: on_attention(row.path)),
+                f"Show the {n} book{'s' if n != 1 else ''} here that need{'' if n != 1 else 's'} attention",
+            ).props("flat dense size=sm color=warning").tooltip(
+                "Books here need attention. Open them in the Library.")
+        if _folder_marker(row):
             ui.button(icon="merge", on_click=lambda _=None, p=row.path: on_combine(p)).props(
                 'flat dense round aria-label="Combine into one book"').tooltip("Combine…")
-        on_classify(row)
+    on_classify(row)
 
 
 def _render_folder(row: FolderRow, *, on_classify, on_combine, on_attention) -> None:
     """Render one directory row. Folders with sub-folders render as a lazy expansion whose children
     materialize only on first open, so the DOM stays proportional to what's expanded."""
-    header_kwargs = {"on_classify": on_classify, "on_combine": on_combine, "on_attention": on_attention}
+    actions = {"on_classify": on_classify, "on_combine": on_combine, "on_attention": on_attention}
     if not row.children:
         with ui.row().classes("items-center no-wrap w-full q-pl-lg"):
-            _folder_header(row, **header_kwargs)
+            _folder_facts(row)
+            _folder_actions(row, **actions)
         return
-    exp = ui.expansion().props("dense").classes("w-full")
-    with exp.add_slot("header"):
-        _folder_header(row, **header_kwargs)
-    with exp:
-        child_box = ui.column().classes("w-full")
+    # The expansion is only the header. Its buttons and sub-folders sit beside it, because the header
+    # is itself a button and a screen reader cannot reach buttons inside one.
+    with ui.row().classes("items-center no-wrap w-full colophon-tree-folder"):
+        exp = ui.expansion().props("dense").classes("col")
+        exp.props["toggle-aria-label"] = _folder_name(row)
+        with exp.add_slot("header"), ui.element("div").classes("col"):
+            _folder_facts(row)
+        _folder_actions(row, **actions)
+    child_box = ui.column().classes("w-full")
+    child_box.set_visibility(False)
     rendered = {"done": False}
 
     def _on_toggle(e) -> None:
+        child_box.set_visibility(e.value)
         if e.value and not rendered["done"]:
             rendered["done"] = True
             with child_box:
                 for child in row.children:
-                    _render_folder(child, **header_kwargs)
+                    _render_folder(child, **actions)
 
     exp.on_value_change(_on_toggle)
 
@@ -273,7 +310,7 @@ def render_classic_tree(controller: AppController, focal: str | None = None) -> 
 
     async def _open_classify_dialog(node, kind: str) -> None:
         label = _CLASSIFY_KINDS[kind]
-        with modal() as dialog, ui.card():
+        with modal(f"Classify {node.label} as {label.lower()}") as dialog, ui.card():
             ui.label(f"Classify {node.label} as {label.lower()}")
             # Only the entity kinds carry a name (which author/series/franchise); Book and Container
             # take none, so no name field for them.
@@ -291,10 +328,10 @@ def render_classic_tree(controller: AppController, focal: str | None = None) -> 
         await _render_maintained()
 
     async def _blast_radius_dialog(node_label: str, kind_label: str, preview) -> bool:
-        with modal() as dialog, ui.card():
+        with modal(f"Reclassify {node_label} as {kind_label.lower()}") as dialog, ui.card():
             ui.label(f"Reclassifying '{node_label}' as {kind_label.lower()} "
                      f"will change {preview.book_count} books").classes("text-subtitle1")
-            with ui.scroll_area().classes("w-full").style("max-height: 40vh"):
+            with ui.scroll_area().props("tabindex=0").classes("w-full").style("max-height: 40vh"):
                 for ch in preview.changes:
                     ui.label(f"{ch.title} · {ch.field}: {ch.before or '(none)'} → {ch.after or '(none)'}") \
                         .classes("text-caption")
@@ -347,7 +384,7 @@ def render_classic_tree(controller: AppController, focal: str | None = None) -> 
             ui.menu_item("Clear", lambda node=node: _clear_classify(node))
 
     async def _confirm_cohort(hint: str, count: int) -> None:
-        with modal() as dialog, ui.card():
+        with modal(f"Confirm {count} groupings as {hint}") as dialog, ui.card():
             ui.label(f"Confirm {count} groupings as {hint}?")
             ui.label("Each folder is marked as that author/series, and the books under it "
                      "take it at once.").classes("colophon-muted text-caption")
@@ -488,8 +525,9 @@ def render_classic_tree(controller: AppController, focal: str | None = None) -> 
                 with container:
                     for r in batch:
                         with ui.row().classes("items-center no-wrap w-full q-pl-sm"):
-                            _folder_header(r, on_classify=_classify_menu,
-                                           on_combine=_on_combine, on_attention=_on_attention)
+                            _folder_facts(r)
+                            _folder_actions(r, on_classify=_classify_menu,
+                                            on_combine=_on_combine, on_attention=_on_attention)
                 footer.clear()
                 with footer:
                     ui.label(f"Showing {shown['n']} of {len(matches)}").classes(
@@ -672,16 +710,18 @@ def _explorer_legend(focal_id: str, hidden: frozenset[str], depth: int = 1) -> N
             is_hidden = kind in hidden
             new_hidden = (hidden - {kind}) if is_hidden else (hidden | {kind})
             target = _graph_url(focal_id, new_hidden, depth=depth)
-            entry = ui.row().classes("items-center gap-1 cursor-pointer").style(
-                "opacity:.4" if is_hidden else "opacity:1"
-            )
-            entry.on("click", lambda _=None, t=target: ui.navigate.to(t))
+            entry = pressable(
+                ui.row().classes("items-center gap-1"),
+                lambda t=target: ui.navigate.to(t),
+            ).props(f"aria-pressed={str(not is_hidden).lower()}")
             entry.tooltip(f"{'Show' if is_hidden else 'Hide'} {kind} nodes")
             with entry:
-                ui.icon(KIND_ICON[kind], size="1.75rem").style(f"color:{KIND_COLOR[kind]}")
+                # Only the icon is dimmed. The label stays readable, because it is what turns it back on.
+                ui.icon(KIND_ICON[kind], size="1.75rem").style(
+                    f"color:{KIND_COLOR[kind]};opacity:{'.4' if is_hidden else '1'}")
                 label = ui.label(KIND_LABEL[kind]).classes("text-caption")
                 if is_hidden:
-                    label.style("text-decoration: line-through")
+                    label.classes("colophon-muted").style("text-decoration: line-through")
 
 
 def _explorer_panel(view, focal_id: str | None, *, on_reclassify=None) -> None:
@@ -726,8 +766,8 @@ def _explorer_panel(view, focal_id: str | None, *, on_reclassify=None) -> None:
                 ui.button(link.label, on_click=lambda _=None, u=link.url: ui.navigate.to(u)).props(
                     "flat dense no-caps"
                 )
-    with ui.row().classes("q-mt-sm").style("opacity:.45"):
-        ui.label("Operations · 3.2").classes("text-caption")
+    with ui.row().classes("q-mt-sm"):
+        ui.label("Operations · 3.2").classes("text-caption colophon-muted")
 
 
 def render_explorer(controller: AppController, focal_id: str | None,

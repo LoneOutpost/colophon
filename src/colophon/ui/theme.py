@@ -196,7 +196,8 @@ body.body--dark { color: #ece4d8; }
    opened rows sit flush like any other list rows. */
 .colophon-queue-group .q-expansion-item__container > .q-item { min-height: 40px; padding: 4px 8px;
   align-items: center; gap: 8px; }
-.colophon-queue-group .q-expansion-item__content { display: none; }
+.colophon-queue-group .q-expansion-item__content,
+.colophon-tree-folder .q-expansion-item__content { display: none; }
 .colophon-queue-group .q-item__section--side { padding-left: 0; }
 /* Quasar draws the line between two rows only when both are list items, which a group is not. */
 .q-list--separator > * + .colophon-queue-group,
@@ -243,6 +244,9 @@ body.body--dark { color: #ece4d8; }
 }
 .colophon-detail-aside { flex: 0 0 120px; }
 @media (max-width: 599px) {
+  /* All five page links fit a 320px window, which is also 1280px zoomed to 400%. */
+  .q-header .colophon-tabs { margin-left: 0; }
+  .q-header .colophon-tabs .q-btn { padding-inline: 4px; }
   /* The cover column beside the fields leaves them under 150px; put the fields below it. */
   .colophon-detail-body { flex-wrap: wrap; }
   .colophon-detail-body > .col { flex: 1 1 100%; }
@@ -408,7 +412,23 @@ body.body--dark { color: #ece4d8; }
   .q-badge.colophon-tone-negative { color: var(--colophon-tone-negative) !important; }
   .q-badge.colophon-tone-info { color: var(--colophon-tone-info) !important; }
   .q-btn.colophon-tab { color: var(--colophon-muted) !important; }
-  .q-btn--flat.text-negative { color: var(--colophon-tone-negative) !important; }
+  /* The palette colours are fills for white text. As text or icons they fail in dark mode. */
+  .text-positive { color: var(--colophon-tone-positive) !important; }
+  .text-warning { color: var(--colophon-tone-warning) !important; }
+  .text-negative { color: var(--colophon-tone-negative) !important; }
+  .text-info { color: var(--colophon-tone-info) !important; }
+  /* Quasar marks keyboard focus with a faint tint only. The tint also stays after a click, where it
+     lowers the contrast of a filled button's label, so an outline replaces it. */
+  .q-btn:focus-visible, .q-checkbox:focus-visible, .q-radio:focus-visible, .q-toggle:focus-visible,
+  .q-chip:focus-visible, .q-tab:focus-visible, .q-item:focus-visible, [role=button]:focus-visible,
+  .q-scrollarea__container:focus-visible {
+    outline: 2px solid var(--colophon-accent) !important; outline-offset: 2px !important; }
+  /* Inside, where the space around them is clipped. */
+  .q-tab:focus-visible, .q-item:focus-visible, .q-scrollarea__container:focus-visible {
+    outline-offset: -2px !important; }
+  .q-btn-group > .q-btn:focus-visible { outline-color: currentColor !important; outline-offset: -4px !important; }
+  .q-uploader__header { background: transparent !important; color: var(--colophon-accent) !important; }
+  body.desktop .q-btn:focus:not(:hover) > .q-focus-helper { opacity: 0 !important; }
   .colophon-pane-switch .q-btn { color: inherit !important; }
 }
 .colophon-chip { border-color: var(--colophon-border); }

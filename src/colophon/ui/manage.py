@@ -71,7 +71,7 @@ def _cleanup_dialog(controller: AppController, report: CleanupReport) -> None:
     ]
     total = sum(len(items) for _key, _label, items in groups)
 
-    with modal() as dialog, ui.card().classes("w-[32rem]"):
+    with modal("Clean up library") as dialog, ui.card().classes("w-[32rem]"):
         ui.label("Clean up library").classes("text-subtitle1")
 
         if total == 0:
@@ -168,7 +168,7 @@ _DUP_GROUP_CAP = 100  # collision groups shown before eliding, so a pathological
 def _duplicates_dialog(groups: list[DuplicateDestination]) -> None:
     """Report modal: each destination that two or more books would organize to, with the colliding
     books (title + source folder, since collisions usually share a title) and a jump to the library."""
-    with modal() as dialog, ui.card().classes("w-[34rem]"):
+    with modal("Duplicate destinations") as dialog, ui.card().classes("w-[34rem]"):
         ui.label("Duplicate destinations").classes("text-subtitle1")
         if not groups:
             ui.label(
@@ -406,7 +406,7 @@ def render_manage(controller: AppController, initial_kind: str | None = None,
     # --- dialogs ---
     def _edit_dialog(name: str) -> None:
         kind = state["kind"]
-        with modal() as dialog, ui.card().classes("w-96"):
+        with modal(f"Rename {kind}") as dialog, ui.card().classes("w-96"):
             ui.label(f"Rename {kind}").classes("text-subtitle1")
             new_in = ui.input("New name", value=name).props("dense autofocus").classes("w-full")
             write_tags = _write_tags_checkbox()
@@ -431,7 +431,7 @@ def render_manage(controller: AppController, initial_kind: str | None = None,
 
     def _delete_dialog(name: str, count: int) -> None:
         kind = state["kind"]
-        with modal() as dialog, ui.card().classes("w-96"):
+        with modal(f"Delete {kind}") as dialog, ui.card().classes("w-96"):
             ui.label(f"Delete {kind}").classes("text-subtitle1")
             ui.label(f"Used by {count} books. Remove from all?").classes(
                 "text-caption colophon-muted"
@@ -464,7 +464,7 @@ def render_manage(controller: AppController, initial_kind: str | None = None,
     def _merge_dialog(sources: list[str], target: str = "", clashes: tuple[str, ...] = (),
                       on_merged: Callable[[], None] = lambda: None) -> None:
         kind = state["kind"]
-        with modal() as dialog, ui.card().classes("w-96"):
+        with modal(f"Merge {len(sources)} {kind} entries") as dialog, ui.card().classes("w-96"):
             ui.label(f"Merge {len(sources)} {kind} entries").classes("text-subtitle1")
             # A text box, not a select: a select dropped a typed name unless Enter was pressed first.
             target_in = ui.input("Merge into", value=target).props("dense").classes("w-full")

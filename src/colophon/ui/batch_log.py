@@ -44,7 +44,7 @@ class BatchLog:
     def __init__(self, items: Sequence[BatchItem]) -> None:
         self._kinds: dict[str, str] = {it.id: "queued" for it in items}
         self._captions: dict[str, ui.item_label] = {}
-        with ui.scroll_area().classes("w-full").style("max-height: 50vh"):
+        with ui.scroll_area().props("tabindex=0").classes("w-full").style("max-height: 50vh"):
             with ui.list().props("dense").classes("w-full"):
                 for it in items[: self.ROW_CAP]:
                     with ui.item(), ui.item_section():

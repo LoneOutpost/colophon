@@ -61,6 +61,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Screen readers announce which dialog has opened, which folder or group a header
+  expands, and what each field in the chapter editor is for. Buttons on a folder in
+  the graph's Tree view are no longer inside another button.
+- Top entries on the Stats page, the graph's legend and covers found by a search can
+  be used from the keyboard, and keyboard focus has a clear outline.
+- Screen readers skip cover pictures, which were announced without a name.
+- Orange and red text is readable in dark mode, and the page links fit a window 320
+  pixels wide.
 - Notification messages meet the 4.5:1 text contrast requirement. The orange and
   blue ones were hard to read.
 - The outlined badges and problem icons in a book's details, and the field badges in
