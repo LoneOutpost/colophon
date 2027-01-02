@@ -191,6 +191,28 @@ def test_an_applied_author_settles_however_the_folder_spells_it(tmp_path, folder
     ctx.close()
 
 
+@pytest.mark.parametrize(("folder", "authors"), [
+    ("Arthur Clarke & Stephen Baxter", ["Arthur Clarke", "Stephen Baxter"]),
+    ("By Bernard Cornwell", ["Bernard Cornwell"]),
+    ("Le Guin, Ursula K.", ["Le Guin, Ursula K."]),
+])
+def test_a_folder_author_is_saved_as_separate_clean_names(tmp_path, folder, authors):
+    """From a warning stored with the folder's own wording, as an existing library has it."""
+    ctx = _ctx(tmp_path)
+    ctrl = AppController(ctx)
+    book = _conflicted(ctx, tmp_path, field="authors", current="Zed Quill", suggested=folder,
+                       source="tag", detail=f"author: tag 'Zed Quill' vs folder '{folder}'")
+    key = book.findings[0].key
+    ctrl.upgrade_legacy_findings()
+    book = ctx.books.get(book.id)
+    assert book.findings[0].key == key      # a dismissal of it still applies
+    updated = ctrl.apply_finding_suggestion(book, key)
+    stored = ctx.books.get(updated.id)
+    assert stored.authors == authors
+    assert not any(f.field == "authors" for f in ctrl._active_findings(stored))
+    ctx.close()
+
+
 def test_apply_finding_suggestion_refuses_a_finding_without_a_value(tmp_path):
     import pytest
 

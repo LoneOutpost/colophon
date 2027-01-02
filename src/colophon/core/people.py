@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from colophon.core.normalize import normalize_key
+from colophon.core.textlist import join_list
 
 # Unambiguous multi-person separators always split in auto mode: '&', a
 # whitespace-bounded 'and', and ';'. (Commas are handled separately.)
@@ -75,6 +76,15 @@ def split_people(value: str | None, *, separators: list[str] | None = None) -> l
         else:
             out.append(chunk)
     return out
+
+
+def author_value(folder_author: str) -> str:
+    """A folder's author as the author field stores it: "A & B" is two people and a "By" is dropped.
+    Commas are kept as written, unlike in `split_people`: "Le Guin, Ursula K." looks like two names,
+    and this value is offered to the user as an edit, so it must not cut one author in half."""
+    entries = _without_narrator_credits(_BYLINE_PREFIX.sub("", folder_author).split(";"))
+    names = [name.strip() for entry in entries for name in _AUTO_SEPARATORS.split(entry)]
+    return join_list(name for name in names if name) or folder_author
 
 
 def people_disagree(left: str | None, right: str | None) -> bool:

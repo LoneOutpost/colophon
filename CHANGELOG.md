@@ -77,6 +77,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The fix for a title cut off after an opening bracket keeps the title's own wording, so
   "The Song of the Quarkbeast (Un" does not lose its "The".
 - The notifications after Normalize and Match appear, and their Undo button works.
+- Using a folder's author from a warning saves each person separately and without a leading
+  "By": "Arthur Clarke & Stephen Baxter" was saved as one name. The button shows what will
+  be saved.
 - Undo refreshes the book open in Details. It kept showing the undone values, and saving
   another field wrote them back. Text you typed but did not save is kept.
 - Undo restores where a value came from and re-checks the book, so a warning that the

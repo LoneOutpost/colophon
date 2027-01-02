@@ -910,7 +910,7 @@ def _fill_down(graph: Graph, books: list[BookUnit], evidenced: dict[str, bool], 
     from colophon.core.metadata_quality import author_junk
     from colophon.core.models import Finding, FindingCode, FindingSeverity, Provenance
     from colophon.core.normalize import normalize_key, proper_case_if_shouting
-    from colophon.core.people import people_disagree, split_people
+    from colophon.core.people import author_value, people_disagree, split_people
     from colophon.core.reconcile import _demote_numeric_author
     pattern = compile_template(filename_template) if filename_template else None
     non_author = {"franchise", "series", "container"}
@@ -1031,7 +1031,8 @@ def _fill_down(graph: Graph, books: list[BookUnit], evidenced: dict[str, bool], 
             raised = Finding(
                 code=FindingCode.METADATA_CONFLICT, severity=FindingSeverity.WARN,
                 detail=f"author: tag '{tag_artist}' vs folder '{classified}'",
-                field="authors", current=tag_artist, suggested=classified, source="tag",
+                field="authors", current=tag_artist, suggested=author_value(classified),
+                source="tag",
             )
             if not any(f.code == FindingCode.METADATA_CONFLICT
                        and (f.detail or "").startswith(AUTHOR_CONFLICT_PREFIX)
