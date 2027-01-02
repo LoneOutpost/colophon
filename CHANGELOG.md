@@ -22,6 +22,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Queue lists books that appear more than once. It separates copies (identical
   files, the same length, different lengths or different narrators) from one book
   that was split into parts, which can be combined from there.
+- A "Check edition" list shows books whose length is more than 5% off the edition their
+  Audible ID names, which can mean the ID belongs to another recording. Each can be given
+  another edition or kept. Lengths are looked up on Audnexus when you ask for them.
 - A title that starts with a ripper's file code is flagged when the folder has the
   clean title.
 - The Manage page lists author, narrator and series names that are probably one name

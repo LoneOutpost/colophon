@@ -74,7 +74,7 @@ def _share_author(a: BookUnit, b: BookUnit) -> bool:
     return bool({normalize_key(x) for x in a.authors} & {normalize_key(x) for x in b.authors})
 
 
-def _length(ms: int) -> str:
+def format_length(ms: int) -> str:
     minutes = round(ms / 60_000)
     return f"{minutes // 60}h {minutes % 60}m"
 
@@ -93,7 +93,7 @@ def _describe_copies(books: list[BookUnit]) -> str:
         return f"{n} copies"
     if max(lengths) - min(lengths) <= _SAME_LENGTH * max(lengths):
         return f"{n} copies of the same length"
-    *rest, last = [_length(ms) for ms in lengths]
+    *rest, last = [format_length(ms) for ms in lengths]
     return f"{n} copies, lengths differ ({', '.join(rest)} and {last})"
 
 
