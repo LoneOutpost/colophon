@@ -408,6 +408,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     narrow: dict = {"pane": "books", "row": None, "buttons": {}}
     editor_state: dict[str, object] = {
         "book_id": None, "is_dirty": None, "save_pending": None, "save": None, "write": None,
+        "inputs": None, "unsaved": None,
     }
 
     # The page's client, captured while the page is built. ui.run_javascript resolves the client
@@ -423,7 +424,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
 
     def _clear_editor_state() -> None:
         editor_state.update(
-            book_id=None, is_dirty=None, save_pending=None, save=None, write=None
+            book_id=None, is_dirty=None, save_pending=None, save=None, write=None,
+            inputs=None, unsaved=None,
         )
         _set_dirty(False)
         _persist_view()
@@ -788,8 +790,12 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         originals[f] = _editor_text(inputs[f])
                     return True
 
+                def _unsaved() -> dict[str, object]:
+                    return {f: inputs[f].value for f in EDITABLE_FIELDS
+                            if _editor_text(inputs[f]) != originals[f]}
+
                 def _is_dirty() -> bool:
-                    return any(_editor_text(inputs[f]) != originals[f] for f in EDITABLE_FIELDS)
+                    return bool(_unsaved())
 
                 async def _save(b=book) -> None:
                     if not await _save_pending(b):
@@ -1068,7 +1074,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                     _inp.on_value_change(lambda _e=None: _set_dirty(True))
 
                 editor_state.update(
-                    book_id=book_id, is_dirty=_is_dirty,
+                    book_id=book_id, is_dirty=_is_dirty, inputs=inputs, unsaved=_unsaved,
                     save_pending=_save_pending, save=_save,
                     write=lambda b=book: tag_dialog(controller, b, refresh_list=refresh_list, refresh_status=refresh_status, save_pending=lambda: _save_pending(b)),
                 )
@@ -1601,7 +1607,8 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                         ui.notify("Nothing to normalize")
                         return
                     notify_with_undo(
-                        f"Normalized {changed} book(s)", lambda: controller.undo(batch), _refresh_all)
+                        f"Normalized {changed} book(s)", lambda: controller.undo(batch),
+                        _refresh_all_and_details)
                     _clear_selection()
 
                 norm_btn = ui.button("Normalize", icon="text_format").props("outline")
@@ -3086,7 +3093,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
             ui.notify("Undid last change")
         else:
             ui.notify("Nothing to undo")
-        _refresh_all()
+        _refresh_all_and_details()
 
     def refresh_status() -> None:
         status_container.clear()
@@ -3149,6 +3156,22 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
     def _refresh_all() -> None:
         with span("refresh_all"):
             repaint(nav=True, middle=True, status=True)
+
+    def _refresh_all_and_details() -> None:
+        """Refresh everything after a change that may have reached the open book. Its editor holds
+        a copy of the book, so a later save would write the old values back. Text typed but not
+        saved yet is put back into the new editor."""
+        _refresh_all()
+        pane = detail_pane.current()
+        if pane.book_id is None:
+            return
+        unsaved = editor_state["unsaved"]
+        typed = unsaved() if unsaved is not None and editor_state["book_id"] == pane.book_id else {}
+        _render_pane(pane)
+        inputs = editor_state["inputs"]
+        if inputs is not None and editor_state["book_id"] == pane.book_id:
+            for field, value in typed.items():
+                inputs[field].set_value(value)
 
     # --- async actions ---
     def _ui_safe(fn) -> None:
@@ -3336,7 +3359,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
 
     async def _do_match() -> None:
         await match_dialog(
-            controller, refresh_all=_refresh_all, selected_ids=set(selected_ids),
+            controller, refresh_all=_refresh_all_and_details, selected_ids=set(selected_ids),
             on_review_weak=_review_weak_identity,
         )
 
