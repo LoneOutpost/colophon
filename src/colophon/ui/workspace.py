@@ -2295,7 +2295,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 for tok in PARSE_TOKENS:
                     badge = outline_badge(f"${tok.name}", "neutral")
                     if tok.field is None:  # $Skip
-                        badge.props("color=grey-5").tooltip("Matches and discards a run")
+                        badge.tooltip("Matches and discards a run")
 
             pattern_input = ui.input("Pattern", value=initial_pattern).props(
                 "dense clearable"
@@ -2426,7 +2426,7 @@ def render_workspace(controller: AppController, dark: ui.dark_mode, initial_filt
                 for tok in PARSE_TOKENS:
                     badge = outline_badge(f"${tok.name}", "neutral")
                     if tok.field is None:  # $Skip
-                        badge.props("color=grey-5").tooltip("Matches and discards a run")
+                        badge.tooltip("Matches and discards a run")
 
             pattern_input = ui.input("Pattern", value=initial).props(
                 "dense clearable").classes("w-full q-mt-sm")
